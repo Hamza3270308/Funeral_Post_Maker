@@ -6,6 +6,17 @@ services:
     volumes:
       - mongodb-data:/data/db
 
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+          pids: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
   backend:
     build:
       context: ./backend
@@ -22,6 +33,17 @@ services:
     volumes:
       - backend-uploads:/app/uploads
 
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+          pids: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
   dashboard:
     build:
       context: ./dashboard
@@ -39,6 +61,12 @@ services:
           cpus: '0.50'
           memory: 512M
 
+          pids: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
 volumes:
   backend-uploads:
   mongodb-data:
