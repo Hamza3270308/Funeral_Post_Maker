@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:math';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../models/template.dart';
 import '../services/api_service.dart';
+import '../services/local_designs_service.dart';
 import '../theme/theme.dart';
 import 'editor_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -18,6 +21,7 @@ class _SavedDesignsScreenState extends State<SavedDesignsScreen> {
   bool _isLoading = true;
   bool _hasError = false;
   List<Template> _templates = [];
+  StreamSubscription<User?>? _authSub;
 
   @override
   void initState() {
@@ -25,10 +29,16 @@ class _SavedDesignsScreenState extends State<SavedDesignsScreen> {
     _loadTemplates();
   }
 
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    super.dispose();
+  }
+
   Future<void> _loadTemplates() async {
     setState(() { _isLoading = true; _hasError = false; });
     try {
-      final templates = await ApiService.fetchTemplates();
+      final templates = await LocalDesignsService.instance.getSavedDesigns();
       if (mounted) {
         setState(() {
           _templates = templates;
@@ -78,12 +88,12 @@ class _SavedDesignsScreenState extends State<SavedDesignsScreen> {
                   onRefresh: _loadTemplates,
                   color: AppTheme.accentNeon,
                   child: GridView.builder(
-                    padding: const EdgeInsets.all(16).copyWith(bottom: 100), // Extra padding for bottom nav
+                    padding: const EdgeInsets.only(left: 16, right: 16, top: 16, bottom: 120),
                     gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 2,
-                      mainAxisSpacing: 16,
-                      crossAxisSpacing: 16,
-                      childAspectRatio: 0.75,
+                      childAspectRatio: 0.66,
+                      crossAxisSpacing: 14,
+                      mainAxisSpacing: 14,
                     ),
                     itemCount: _templates.length,
                     itemBuilder: (context, index) {
@@ -143,7 +153,7 @@ class _SavedDesignsScreenState extends State<SavedDesignsScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Make sure the backend server is running.',
+            'Unable to reach the server. Please check your internet connection and try again.',
             style: TextStyle(
               fontSize: 14,
               color: AppTheme.textGray,
@@ -168,39 +178,184 @@ class _SavedDesignsScreenState extends State<SavedDesignsScreen> {
     );
   }
 
+  Future<void> _renameTemplate(Template template) async {
+    final controller = TextEditingController(text: template.title);
+    String? errorText;
+
+    final newName = await showDialog<String>(
+      context: context,
+      useRootNavigator: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            title: const Text(
+              'Rename Template',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+                color: AppTheme.textDark,
+                fontFamily: 'Inter',
+              ),
+            ),
+            content: TextField(
+              controller: controller,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: 'Template Name',
+                errorText: errorText,
+                filled: true,
+                fillColor: const Color(0xFFF8FAFC),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: AppTheme.textDark, width: 1.8),
+                ),
+              ),
+            ),
+            actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text(
+                  'Cancel',
+                  style: TextStyle(color: AppTheme.textGray, fontWeight: FontWeight.w600),
+                ),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.accentNeon,
+                  foregroundColor: Colors.black,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: AppTheme.textDark, width: 1.5),
+                  ),
+                ),
+                onPressed: () {
+                  final trimmed = controller.text.trim();
+                  if (trimmed.isEmpty) {
+                    setDialogState(() {
+                      errorText = 'Please enter a name';
+                    });
+                    return;
+                  }
+                  Navigator.pop(ctx, trimmed);
+                },
+                child: const Text('Save', style: TextStyle(fontWeight: FontWeight.w800)),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (newName != null && newName != template.title) {
+      final oldTitle = template.title;
+      setState(() {
+        template.title = newName;
+      });
+      try {
+        await LocalDesignsService.instance.saveDesign(template);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Renamed to "$newName"'),
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        }
+      } catch (_) {
+        if (mounted) {
+          setState(() {
+            template.title = oldTitle;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Failed to rename design')),
+          );
+        }
+      }
+    }
+  }
+
   void _deleteTemplate(Template template) async {
     final confirmed = await showDialog<bool>(
       context: context,
+      useRootNavigator: true,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete Design'),
-        content: Text('Are you sure you want to delete "${template.title}"?'),
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text(
+          'Delete Template?',
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: 18,
+            color: AppTheme.textDark,
+            fontFamily: 'Inter',
+          ),
+        ),
+        content: Text(
+          'Are you sure you want to delete "${template.title}"? This action cannot be undone.',
+          style: const TextStyle(
+            fontSize: 14,
+            color: AppTheme.textGray,
+            height: 1.4,
+            fontFamily: 'Inter',
+          ),
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: AppTheme.textGray, fontWeight: FontWeight.w700),
+            ),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFEF4444),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete', style: TextStyle(color: Colors.white)),
+            child: const Text('Delete', style: TextStyle(fontWeight: FontWeight.w800)),
           ),
         ],
       ),
     );
 
     if (confirmed == true) {
-      final success = await ApiService.deleteTemplate(template.id);
-      if (success) {
-        _loadTemplates();
+      final removedIndex = _templates.indexWhere((t) => t.id == template.id);
+      setState(() {
+        _templates.removeWhere((t) => t.id == template.id);
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('"${template.title}" deleted'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+
+      try {
+        await LocalDesignsService.instance.deleteDesign(template.id);
+      } catch (_) {
         if (mounted) {
+          setState(() {
+            if (removedIndex >= 0 && removedIndex <= _templates.length) {
+              _templates.insert(removedIndex, template);
+            } else {
+              _templates.add(template);
+            }
+          });
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Design deleted successfully')),
-          );
-        }
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Failed to delete design')),
+            const SnackBar(content: Text('Failed to delete local design')),
           );
         }
       }
@@ -208,107 +363,146 @@ class _SavedDesignsScreenState extends State<SavedDesignsScreen> {
   }
 
   Widget _buildDesignCard(Template template) {
-    return GestureDetector(
-      onTap: () async {
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => EditorScreen(template: template),
+    final frameSig = template.imageLayers
+        .map((l) => '${l.id}:${l.maskShape}:${l.frameStyle}:${l.url}')
+        .join('|');
+    final cardKey = ValueKey(
+      '${template.id}_${template.title}_${template.background.type}_${template.background.value}_$frameSig',
+    );
+
+    return Container(
+      key: cardKey,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.07),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
-        );
-        _loadTemplates(); // Refresh after returning
-      },
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.05),
-              blurRadius: 15,
-              offset: const Offset(0, 5),
-            ),
-          ],
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Live mini-preview of the actual template design
-                  TemplateCardPreview(template: template),
-                  Positioned(
-                    top: 8,
-                    right: 8,
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () async {
+              final editorTemplate = Template.fromJson(template.toJson());
+              await Navigator.of(context, rootNavigator: true).push(
+                MaterialPageRoute(
+                  builder: (_) => EditorScreen(
+                    template: editorTemplate,
+                  ),
+                ),
+              );
+              _loadTemplates(); // Refresh after returning
+            },
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // 100% Full-bleed template preview (same as Home screen)
+                Positioned.fill(
+                  child: TemplateCardPreview(
+                    key: cardKey,
+                    template: template,
+                  ),
+                ),
+                // Delete button at top-left
+                Positioned(
+                  top: 8,
+                  left: 8,
+                  child: GestureDetector(
+                    onTap: () => _deleteTemplate(template),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
+                      padding: const EdgeInsets.all(6),
                       decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.6),
-                        borderRadius: BorderRadius.circular(100),
+                        color: Colors.black.withOpacity(0.55),
+                        shape: BoxShape.circle,
                       ),
-                      child: const Text(
-                        'READY',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                          fontFamily: 'Inter',
+                      child: const Icon(
+                        Icons.delete_outline_rounded,
+                        size: 17,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+                // Rename button at top-right
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: GestureDetector(
+                    onTap: () => _renameTemplate(template),
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.55),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.edit_outlined,
+                        size: 17,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+                // Template name overlaid directly at the bottom (no white box)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: GestureDetector(
+                    onTap: () => _renameTemplate(template),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(10, 22, 10, 8),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.transparent,
+                            Colors.black.withOpacity(0.68),
+                          ],
                         ),
                       ),
-                    ),
-                  ),
-                  Positioned(
-                    top: 8,
-                    left: 8,
-                    child: GestureDetector(
-                      onTap: () => _deleteTemplate(template),
-                      child: Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.6),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.delete_outline, size: 16, color: Colors.white),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              template.title,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                                shadows: [
+                                  Shadow(
+                                    color: Colors.black54,
+                                    blurRadius: 4,
+                                    offset: Offset(0, 1),
+                                  ),
+                                ],
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.edit_outlined,
+                            size: 13,
+                            color: Colors.white70,
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    template.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.textDark,
-                      fontFamily: 'Inter',
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Edited recently',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.textGray,
-                      fontFamily: 'Inter',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

@@ -115,6 +115,13 @@ const TemplateSchema = new Schema({
   
   // For mobile app to display a quick thumbnail
   thumbnailUrl: { type: String },
+
+  // Engagement counters for Trending, Popular, and Latest categorization
+  viewsCount: { type: Number, default: 0 },
+  downloadsCount: { type: Number, default: 0 },
+  favoritesCount: { type: Number, default: 0 },
+  recentActivityCount: { type: Number, default: 0 },
+  lastEngagedAt: { type: Date, default: null },
   
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }

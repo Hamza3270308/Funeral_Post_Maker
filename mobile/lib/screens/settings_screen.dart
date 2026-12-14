@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/user_settings_service.dart';
 import '../theme/theme.dart';
-import 'onboarding_screen.dart';
 import 'policy_screen.dart';
-import 'saved_designs_screen.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -55,7 +53,51 @@ class SettingsScreen extends StatelessWidget {
                       settings.toggleNotifications(val);
                     },
                   ),
-
+                  _buildDivider(),
+                  _buildOptionItem(
+                    context,
+                    icon: Icons.high_quality_outlined,
+                    title: 'Export Image Quality',
+                    subtitle: settings.exportQuality == '2160p'
+                        ? 'Ultra HD (2160p)'
+                        : 'Standard HD (1080p)',
+                    onTap: () => _showExportQualitySheet(context, settings),
+                  ),
+                  _buildDivider(),
+                  _buildOptionItem(
+                    context,
+                    icon: Icons.palette_outlined,
+                    title: 'Default Canvas Background',
+                    subtitle: _getCanvasBgColorName(settings.defaultCanvasBgColor),
+                    onTap: () => _showDefaultCanvasBgColorSheet(context, settings),
+                  ),
+                  _buildDivider(),
+                  FutureBuilder<int>(
+                    future: settings.getCacheSizeBytes(),
+                    builder: (context, snapshot) {
+                      final bytes = snapshot.data ?? 0;
+                      final mb = (bytes / (1024 * 1024)).toStringAsFixed(1);
+                      return _buildOptionItem(
+                        context,
+                        icon: Icons.cleaning_services_outlined,
+                        title: 'Clear Cached Files',
+                        subtitle: snapshot.hasData
+                            ? '$mb MB temporary files'
+                            : 'Calculating cache size...',
+                        onTap: () async {
+                          await settings.clearTempCache();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Temporary cache cleared.'),
+                                duration: Duration(seconds: 2),
+                              ),
+                            );
+                          }
+                        },
+                      );
+                    },
+                  ),
                   _buildDivider(),
                   FutureBuilder<PackageInfo>(
                     future: PackageInfo.fromPlatform(),
@@ -95,29 +137,6 @@ class SettingsScreen extends StatelessWidget {
                     onTap: () => _showHelpSupportSheet(context),
                   ),
                 ],
-              ),
-            ),
-            const SizedBox(height: 28),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton(
-                onPressed: () => _showLogoutDialog(context),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.redAccent,
-                  side: const BorderSide(color: Colors.redAccent),
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(100),
-                  ),
-                ),
-                child: const Text(
-                  'Log Out',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 16,
-                    fontFamily: 'Inter',
-                  ),
-                ),
               ),
             ),
           ],
@@ -279,6 +298,7 @@ class SettingsScreen extends StatelessWidget {
 
     showModalBottomSheet(
       context: context,
+      useRootNavigator: true,
       backgroundColor: Colors.transparent,
       builder: (context) {
         return Container(
@@ -334,41 +354,170 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  void _showLogoutDialog(BuildContext context) {
-    showDialog(
+  static const List<Map<String, dynamic>> _canvasColors = [
+    {'name': 'Pure White', 'hex': '#FFFFFF', 'color': Color(0xFFFFFFFF)},
+    {'name': 'Off-White', 'hex': '#FAF9F6', 'color': Color(0xFFFAF9F6)},
+    {'name': 'Soft Ivory', 'hex': '#FFFDD0', 'color': Color(0xFFFFFDD0)},
+    {'name': 'Warm Marble', 'hex': '#F9F6F0', 'color': Color(0xFFF9F6F0)},
+    {'name': 'Soft Peach', 'hex': '#FDF2ED', 'color': Color(0xFFFDF2ED)},
+    {'name': 'Dove Grey', 'hex': '#F1F5F9', 'color': Color(0xFFF1F5F9)},
+    {'name': 'Slate Pearl', 'hex': '#E2E8F0', 'color': Color(0xFFE2E8F0)},
+    {'name': 'Charcoal Dark', 'hex': '#1B2430', 'color': Color(0xFF1B2430)},
+    {'name': 'Midnight Black', 'hex': '#000000', 'color': Color(0xFF000000)},
+  ];
+
+  String _getCanvasBgColorName(String hex) {
+    for (final c in _canvasColors) {
+      if ((c['hex'] as String).toLowerCase() == hex.toLowerCase()) {
+        return c['name'] as String;
+      }
+    }
+    return 'Custom ($hex)';
+  }
+
+  void _showDefaultCanvasBgColorSheet(BuildContext context, UserSettingsService settings) {
+    showModalBottomSheet(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
-          'Log Out of Session?',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        content: const Text(
-          'Are you sure you want to log out? You will be returned to the Onboarding screen.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              Navigator.pushReplacement(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => const OnboardingScreen(),
-                ),
-              );
-            },
-            style: TextButton.styleFrom(foregroundColor: Colors.redAccent),
-            child: const Text(
-              'Log Out',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ),
-        ],
+      useRootNavigator: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
+      builder: (sheetCtx) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Default Canvas Background',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.textDark,
+                  fontFamily: 'Inter',
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Choose the default background color when starting from scratch.',
+                style: TextStyle(fontSize: 13, color: AppTheme.textGray),
+              ),
+              const SizedBox(height: 16),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: _canvasColors.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (context, idx) {
+                    final item = _canvasColors[idx];
+                    final hex = item['hex'] as String;
+                    final name = item['name'] as String;
+                    final color = item['color'] as Color;
+                    final isSelected = settings.defaultCanvasBgColor.toLowerCase() == hex.toLowerCase();
+
+                    return ListTile(
+                      dense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      leading: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: const Color(0xFFCBD5E1), width: 1.5),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.08),
+                              blurRadius: 4,
+                              offset: const Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                      ),
+                      title: Text(
+                        name,
+                        style: TextStyle(
+                          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                          color: AppTheme.textDark,
+                          fontSize: 14.5,
+                        ),
+                      ),
+                      trailing: isSelected
+                          ? const Icon(Icons.check_circle_rounded, color: AppTheme.textDark, size: 22)
+                          : null,
+                      onTap: () {
+                        settings.setDefaultCanvasBgColor(hex);
+                        Navigator.pop(sheetCtx);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _showExportQualitySheet(BuildContext context, UserSettingsService settings) {
+    showModalBottomSheet(
+      context: context,
+      useRootNavigator: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Export Image Quality',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.textDark,
+                  fontFamily: 'Inter',
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Choose the resolution used when exporting tributes.',
+                style: TextStyle(fontSize: 13, color: AppTheme.textGray),
+              ),
+              const SizedBox(height: 16),
+              RadioListTile<String>(
+                value: '2160p',
+                groupValue: settings.exportQuality,
+                activeColor: AppTheme.textDark,
+                title: const Text('Ultra HD (2160p)', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Best print & social media clarity'),
+                onChanged: (val) {
+                  if (val != null) settings.setExportQuality(val);
+                  Navigator.pop(sheetCtx);
+                },
+              ),
+              RadioListTile<String>(
+                value: '1080p',
+                groupValue: settings.exportQuality,
+                activeColor: AppTheme.textDark,
+                title: const Text('Standard HD (1080p)', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Faster export & smaller file size'),
+                onChanged: (val) {
+                  if (val != null) settings.setExportQuality(val);
+                  Navigator.pop(sheetCtx);
+                },
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

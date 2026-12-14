@@ -23,7 +23,12 @@ class _LoginScreenState extends State<LoginScreen> {
     
     if (credential != null) {
       // Clear guest status if they log in
+      await UserSettingsService.instance.setHasSeenOnboarding(true);
       await UserSettingsService.instance.setGuest(false);
+      final user = AuthService.instance.currentUser;
+      if (user?.displayName != null && user!.displayName!.isNotEmpty) {
+        await UserSettingsService.instance.setName(user.displayName!);
+      }
       _routeAfterLogin();
     } else {
       setState(() => _isLoading = false);
@@ -34,6 +39,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _handleGuestSignIn() async {
+    await UserSettingsService.instance.setHasSeenOnboarding(true);
     await UserSettingsService.instance.setGuest(true);
     _routeAfterLogin();
   }

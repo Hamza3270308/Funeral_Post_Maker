@@ -1,10 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/user_settings_service.dart';
 import '../theme/theme.dart';
-import '../services/auth_service.dart';
-import 'home_screen.dart';
 import 'login_screen.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -35,48 +32,19 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     ),
   ];
 
-  bool _isLoading = false;
-
-  Future<void> _handleGoogleSignIn() async {
-    setState(() => _isLoading = true);
-    final credential = await AuthService.instance.signInWithGoogle();
-    if (!mounted) return;
-
-    if (credential != null) {
-      await UserSettingsService.instance.setHasSeenOnboarding(true);
-      await UserSettingsService.instance.setGuest(false);
-      final user = AuthService.instance.currentUser;
-      if (user?.displayName != null && user!.displayName!.isNotEmpty) {
-        await UserSettingsService.instance.setName(user.displayName!);
-      }
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const HomeScreen()),
-      );
-    } else {
-      setState(() => _isLoading = false);
-      final errMsg = AuthService.instance.lastErrorMessage;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(errMsg != null ? 'Sign in error: $errMsg' : 'Failed to sign in with Google.'),
-          backgroundColor: Colors.red[800],
-        ),
-      );
-    }
-  }
-
-  Future<void> _handleGuestSignIn() async {
+  Future<void> _completeOnboarding() async {
     await UserSettingsService.instance.setHasSeenOnboarding(true);
-    await UserSettingsService.instance.setGuest(true);
     if (!mounted) return;
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(builder: (_) => const HomeScreen()),
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final bool isLastPage = _currentPage == _slides.length - 1;
+
     return Scaffold(
       backgroundColor: AppTheme.darkBackground,
       body: SafeArea(
@@ -89,12 +57,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   TextButton(
-                    onPressed: () {
-                      Navigator.pushReplacement(
-                        context,
-                        MaterialPageRoute(builder: (_) => const LoginScreen()),
-                      );
-                    },
+                    onPressed: _completeOnboarding,
                     style: TextButton.styleFrom(
                       foregroundColor: Colors.white.withOpacity(0.7),
                     ),
@@ -175,91 +138,38 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 24.0),
               child: Column(
                 children: [
-                  if (_currentPage == _slides.length - 1) ...[
-                    // Google Sign-In Button on last slide
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: _isLoading ? null : _handleGoogleSignIn,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: AppTheme.textDark,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(30),
-                          ),
-                          padding: const EdgeInsets.symmetric(vertical: 18),
-                          elevation: 5,
-                          shadowColor: Colors.black.withOpacity(0.5),
-                        ),
-                        child: _isLoading
-                            ? const SizedBox(
-                                height: 22,
-                                width: 22,
-                                child: CircularProgressIndicator(color: AppTheme.textDark, strokeWidth: 2),
-                              )
-                            : Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: const [
-                                  Icon(Icons.g_mobiledata, size: 28),
-                                  SizedBox(width: 8),
-                                  Text(
-                                    'Continue with Google',
-                                    style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    // Guest Button on last slide
-                    TextButton(
-                      onPressed: _isLoading ? null : _handleGuestSignIn,
-                      style: TextButton.styleFrom(
-                        foregroundColor: Colors.white.withOpacity(0.7),
-                        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
-                      ),
-                      child: const Text(
-                        'Continue as Guest',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ] else ...[
-                    // Next Button
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: () {
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        if (isLastPage) {
+                          _completeOnboarding();
+                        } else {
                           _pageController.nextPage(
                             duration: const Duration(milliseconds: 300),
                             curve: Curves.easeIn,
                           );
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.accentNeon,
-                          foregroundColor: AppTheme.textDark,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(30),
-                          ),
-                          padding: const EdgeInsets.symmetric(vertical: 18),
-                          elevation: 5,
-                          shadowColor: Colors.black.withOpacity(0.5),
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.accentNeon,
+                        foregroundColor: AppTheme.textDark,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(30),
                         ),
-                        child: const Text(
-                          'Next',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                          ),
+                        padding: const EdgeInsets.symmetric(vertical: 18),
+                        elevation: 5,
+                        shadowColor: Colors.black.withOpacity(0.5),
+                      ),
+                      child: Text(
+                        isLastPage ? 'Get Started' : 'Next',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
                         ),
                       ),
                     ),
-                  ],
+                  ),
                   const SizedBox(height: 24),
                   // Page Indicators
                   Row(

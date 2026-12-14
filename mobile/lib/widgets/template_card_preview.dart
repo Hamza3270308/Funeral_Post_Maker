@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../models/template.dart';
 import '../services/api_service.dart';
+import 'shape_frame_clippers.dart';
 
 class TemplateCardPreview extends StatelessWidget {
   final Template template;
@@ -74,49 +76,69 @@ class TemplateCardPreview extends StatelessWidget {
 
   Widget _buildBackground(double w, double h) {
     final bg = template.background;
+    final bgOpacity = bg.opacity.clamp(0.0, 1.0);
+    Widget bgChild = Container(color: Colors.white);
+
     if (bg.type == 'image' && bg.value.isNotEmpty) {
       final resolved = ApiService.resolveImageUrl(bg.value);
-      if (resolved.startsWith('assets/')) {
-        return Image.asset(
+      if (resolved.startsWith('data:image/')) {
+        try {
+          final bytes = base64Decode(resolved.split(',').last);
+          bgChild = Image.memory(
+            bytes,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => Container(color: Colors.white),
+          );
+        } catch (_) {}
+      } else if (resolved.startsWith('assets/')) {
+        bgChild = Image.asset(
           resolved,
           fit: BoxFit.cover,
           errorBuilder: (_, __, ___) => Container(color: Colors.white),
         );
+      } else {
+        bgChild = CachedNetworkImage(
+          imageUrl: resolved,
+          fit: BoxFit.cover,
+          placeholder: (_, __) => Container(color: const Color(0xFFF1F5F9)),
+          errorWidget: (_, __, ___) => Container(color: Colors.white),
+        );
       }
-      return CachedNetworkImage(
-        imageUrl: resolved,
-        fit: BoxFit.cover,
-        placeholder: (_, __) => Container(color: const Color(0xFFF1F5F9)),
-        errorWidget: (_, __, ___) => Container(color: Colors.white),
-      );
-    }
-
-    if (bg.type == 'color' && bg.value.isNotEmpty) {
-      return Container(
+    } else if (bg.type == 'color' && bg.value.isNotEmpty) {
+      bgChild = Container(
         color: _parseHexColor(bg.value, fallback: Colors.white),
       );
     }
 
-    return Container(color: Colors.white);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Container(color: Colors.white),
+        Opacity(
+          opacity: bgOpacity,
+          child: bgChild,
+        ),
+      ],
+    );
   }
 
   List<Widget> _buildSortedLayers(double w, double h) {
     final items = <Map<String, dynamic>>[];
-
-    for (var layer in template.shapeLayers) {
-      if (!layer.hidden) {
-        items.add({
-          'zIndex': layer.zIndex,
-          'widget': _buildShapeLayer(layer, w, h),
-        });
-      }
-    }
 
     for (var layer in template.imageLayers) {
       if (!layer.hidden) {
         items.add({
           'zIndex': layer.zIndex,
           'widget': _buildImageLayer(layer, w, h),
+        });
+      }
+    }
+
+    for (var layer in template.shapeLayers) {
+      if (!layer.hidden) {
+        items.add({
+          'zIndex': layer.zIndex,
+          'widget': _buildShapeLayer(layer, w, h),
         });
       }
     }
@@ -136,9 +158,12 @@ class TemplateCardPreview extends StatelessWidget {
 
   Widget _buildShapeLayer(ShapeLayer layer, double w, double h) {
     final colorStr = layer.color.trim();
-    BoxDecoration decoration;
+    final shapeRadius = (layer.borderRadius ?? 0) > 0
+        ? (layer.borderRadius! * w)
+        : (layer.shape == 'rounded-rectangle' ? 24.0 : 0.0);
 
-    final shapeRadius = (layer.borderRadius ?? 0) > 0 ? (layer.borderRadius! * w) : 0.0;
+    Gradient? gradient;
+    Color? solidColor;
 
     if (colorStr.startsWith('linear-gradient')) {
       final match = RegExp(r'linear-gradient\((\d+)deg,\s*(#[0-9a-fA-F]{6}),\s*(#[0-9a-fA-F]{6}|transparent)\)')
@@ -148,43 +173,28 @@ class TemplateCardPreview extends StatelessWidget {
       final c2Str = match?.group(3) ?? 'transparent';
       final c2 = c2Str == 'transparent' ? Colors.transparent : _parseHexColor(c2Str);
       final rad = angle * (pi / 180);
-
-      decoration = BoxDecoration(
-        shape: layer.shape == 'circle' ? BoxShape.circle : BoxShape.rectangle,
-        borderRadius: layer.shape != 'circle' && shapeRadius > 0
-            ? BorderRadius.circular(shapeRadius)
-            : null,
-        gradient: LinearGradient(
-          begin: Alignment(sin(rad), -cos(rad)),
-          end: Alignment(-sin(rad), cos(rad)),
-          colors: [c1, c2],
-        ),
-        border: layer.borderWidth > 0
-            ? Border.all(
-                color: _parseHexColor(layer.borderColor, fallback: Colors.black),
-                width: layer.borderWidth * w,
-              )
-            : null,
+      gradient = LinearGradient(
+        begin: Alignment(sin(rad), -cos(rad)),
+        end: Alignment(-sin(rad), cos(rad)),
+        colors: [c1, c2],
       );
     } else {
-      decoration = BoxDecoration(
-        shape: layer.shape == 'circle' ? BoxShape.circle : BoxShape.rectangle,
-        borderRadius: layer.shape != 'circle' && shapeRadius > 0
-            ? BorderRadius.circular(shapeRadius)
-            : null,
-        color: _parseHexColor(colorStr, fallback: const Color(0xFF4A6572)),
-        border: layer.borderWidth > 0
-            ? Border.all(
-                color: _parseHexColor(layer.borderColor, fallback: Colors.black),
-                width: layer.borderWidth * w,
-              )
-            : null,
-      );
+      solidColor = _parseHexColor(colorStr, fallback: const Color(0xFF4A6572));
     }
 
     Widget shapeWidget = Opacity(
       opacity: layer.opacity.clamp(0.0, 1.0),
-      child: Container(decoration: decoration),
+      child: CustomPaint(
+        painter: MemorialShapePainter(
+          shape: layer.shape,
+          fillColor: solidColor,
+          gradient: gradient,
+          borderColor: _parseHexColor(layer.borderColor, fallback: Colors.black),
+          borderWidth: layer.borderWidth > 0 ? layer.borderWidth * w : 0.0,
+          borderRadius: shapeRadius,
+        ),
+        child: const SizedBox.expand(),
+      ),
     );
 
     if (layer.rotation != 0) {
@@ -210,27 +220,39 @@ class TemplateCardPreview extends StatelessWidget {
     Widget imageContent;
 
     if (isSticker) {
-      if (resolvedUrl.startsWith('assets/')) {
+      final stickerFit = ((layer.height * h) - (layer.width * w)).abs() > 2.0 ? BoxFit.fill : BoxFit.contain;
+      if (resolvedUrl.startsWith('data:image/')) {
+        try {
+          final bytes = base64Decode(resolvedUrl.split(',').last);
+          imageContent = Image.memory(
+            bytes,
+            fit: stickerFit,
+            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+          );
+        } catch (_) {
+          imageContent = const SizedBox.shrink();
+        }
+      } else if (resolvedUrl.startsWith('assets/')) {
         imageContent = Image.asset(
           resolvedUrl,
-          fit: BoxFit.contain,
+          fit: stickerFit,
           errorBuilder: (_, __, ___) => const SizedBox.shrink(),
         );
       } else if (resolvedUrl.contains('/flowers/')) {
         final cleanFileName = resolvedUrl.split('/flowers/').last.split('?').first;
         imageContent = Image.asset(
           'assets/flowers/$cleanFileName',
-          fit: BoxFit.contain,
+          fit: stickerFit,
           errorBuilder: (_, __, ___) => CachedNetworkImage(
             imageUrl: resolvedUrl,
-            fit: BoxFit.contain,
+            fit: stickerFit,
             errorWidget: (_, __, ___) => const SizedBox.shrink(),
           ),
         );
       } else if (resolvedUrl.isNotEmpty) {
         imageContent = CachedNetworkImage(
           imageUrl: resolvedUrl,
-          fit: BoxFit.contain,
+          fit: BoxFit.fill,
           errorWidget: (_, __, ___) => const SizedBox.shrink(),
         );
       } else {
@@ -238,45 +260,113 @@ class TemplateCardPreview extends StatelessWidget {
       }
     } else {
       Widget rawPhoto;
-      if (resolvedUrl.startsWith('assets/')) {
-        rawPhoto = Image.asset(resolvedUrl, fit: BoxFit.cover);
+      if (resolvedUrl.startsWith('data:image/')) {
+        try {
+          final bytes = base64Decode(resolvedUrl.split(',').last);
+          rawPhoto = Image.memory(
+            bytes,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => _buildPlaceholderPhoto(),
+          );
+        } catch (_) {
+          rawPhoto = _buildPlaceholderPhoto();
+        }
+      } else if (resolvedUrl.startsWith('assets/')) {
+        rawPhoto = Image.asset(
+          resolvedUrl,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => _buildPlaceholderPhoto(),
+        );
       } else if (resolvedUrl.isNotEmpty) {
         rawPhoto = CachedNetworkImage(
           imageUrl: resolvedUrl,
           fit: BoxFit.cover,
+          placeholder: (_, __) => _buildPlaceholderPhoto(),
           errorWidget: (_, __, ___) => _buildPlaceholderPhoto(),
         );
       } else {
         rawPhoto = _buildPlaceholderPhoto();
       }
 
-      if (layer.maskShape == 'circle') {
-        imageContent = ClipOval(child: rawPhoto);
-      } else if (layer.maskShape == 'rounded_rect') {
-        imageContent = ClipRRect(
-          borderRadius: BorderRadius.circular(16.0),
+      // Resolve frame shape from frameStyle (persisted by mobile editor) with fallback to maskShape
+      final style = layer.frameStyle.trim().toLowerCase();
+      String resolvedShape = 'square';
+      String? customFrameUrl;
+      if (style == 'circle') {
+        resolvedShape = 'circle';
+      } else if (style == 'oval') {
+        resolvedShape = 'oval';
+      } else if (style == 'square') {
+        resolvedShape = 'rounded-rectangle';
+      } else if (style == 'arch') {
+        resolvedShape = 'arch';
+      } else if (style == 'diamond') {
+        resolvedShape = 'diamond';
+      } else if (style == 'triangle') {
+        resolvedShape = 'triangle';
+      } else if (style == 'heart') {
+        resolvedShape = 'heart';
+      } else if (style == 'hexagon') {
+        resolvedShape = 'hexagon';
+      } else if (style.startsWith('custom')) {
+        resolvedShape = 'custom';
+        if (layer.frameStyle.contains(':')) {
+          customFrameUrl = layer.frameStyle.substring(layer.frameStyle.indexOf(':') + 1);
+        }
+      } else {
+        if (layer.maskShape == 'circle') {
+          resolvedShape = 'circle';
+        } else if (layer.maskShape == 'rounded_rect') {
+          resolvedShape = 'rounded-rectangle';
+        } else {
+          resolvedShape = 'none';
+        }
+      }
+
+      if (resolvedShape == 'custom' && customFrameUrl != null && customFrameUrl.isNotEmpty) {
+        final resolvedCustomFrame = ApiService.resolveImageUrl(customFrameUrl);
+        imageContent = SilhouetteMask(
+          content: rawPhoto,
+          mask: CachedNetworkImage(
+            imageUrl: resolvedCustomFrame,
+            fit: BoxFit.fill,
+            errorWidget: (_, __, ___) => Container(color: Colors.white),
+          ),
+        );
+      } else if (resolvedShape != 'none' && resolvedShape != 'custom') {
+        imageContent = ClipPath(
+          clipper: MemorialShapeClipper(shape: resolvedShape, borderRadius: 24.0),
           child: rawPhoto,
         );
       } else {
         imageContent = rawPhoto;
       }
 
-      if (layer.borderWidth > 0) {
-        imageContent = Container(
-          decoration: BoxDecoration(
-            shape: layer.maskShape == 'circle' ? BoxShape.circle : BoxShape.rectangle,
-            borderRadius: layer.maskShape == 'rounded_rect'
-                ? BorderRadius.circular(16.0)
-                : null,
-            border: Border.all(
-              color: _parseHexColor(layer.borderColor, fallback: Colors.black),
-              width: layer.borderWidth * w,
+      if (layer.borderWidth > 0 && resolvedShape != 'custom') {
+        imageContent = Stack(
+          fit: StackFit.expand,
+          children: [
+            imageContent,
+            IgnorePointer(
+              child: CustomPaint(
+                painter: MemorialShapePainter(
+                  shape: resolvedShape == 'none' ? 'square' : resolvedShape,
+                  borderColor: _parseHexColor(layer.borderColor, fallback: Colors.black),
+                  borderWidth: layer.borderWidth * w,
+                  borderRadius: resolvedShape == 'rounded-rectangle' ? 24.0 : 0.0,
+                ),
+              ),
             ),
-          ),
-          child: imageContent,
+          ],
         );
       }
     }
+
+    imageContent = Transform.scale(
+      scaleX: layer.flipHorizontal ? -1.0 : 1.0,
+      scaleY: layer.flipVertical ? -1.0 : 1.0,
+      child: imageContent,
+    );
 
     Widget interactiveChild = Opacity(
       opacity: layer.opacity.clamp(0.0, 1.0),

@@ -6,7 +6,8 @@ const {
   getTemplateById,
   createTemplate,
   updateTemplate,
-  deleteTemplate
+  deleteTemplate,
+  trackTemplateAction
 } = require('../controllers/templateController');
 
 // Define routes
@@ -14,6 +15,7 @@ router.get('/', getTemplates);
 router.get('/admin', getAdminTemplates);
 router.get('/:id', getTemplateById);
 router.post('/', createTemplate);
+router.post('/:id/track', trackTemplateAction);
 router.put('/:id', updateTemplate);
 router.delete('/:id', deleteTemplate);
 

@@ -19,9 +19,23 @@ import {
   Search,
   Check,
   ChevronDown,
-  X
+  X,
+  Undo2,
+  Redo2,
+  FlipHorizontal2,
+  FlipVertical2,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  Upload,
+  Crop,
+  Diamond,
+  Heart,
+  Hexagon
 } from 'lucide-react';
 import { useSearchParams, useRouter } from 'next/navigation';
+import PhotoCropModal from '../../components/PhotoCropModal';
 
 export interface FontDefinition {
   name: string;
@@ -159,6 +173,9 @@ interface Layer {
   neonColor?: string;
   neonIntensity?: number;
   curveIntensity?: number;
+  arcRadius?: number;
+  flipHorizontal?: boolean;
+  flipVertical?: boolean;
   frameStyle?: string;
   alignment?: string;
 }
@@ -221,7 +238,7 @@ function CreatorStudio() {
   const [contextMenu, setContextMenu] = useState<{ visible: boolean; x: number; y: number; layerId: string | null }>({ visible: false, x: 0, y: 0, layerId: null });
   const [selectionBox, setSelectionBox] = useState<{ startX: number; startY: number; currentX: number; currentY: number } | null>(null);
   const [snapToGrid, setSnapToGrid] = useState(true);
-  const [rightSidebarTab, setRightSidebarTab] = useState<'elements' | 'verses' | 'graphics' | 'flowers'>('elements');
+  const [rightSidebarTab, setRightSidebarTab] = useState<'elements' | 'verses' | 'flowers'>('elements');
   const [elementSubPanel, setElementSubPanel] = useState<'main' | 'shape_selector' | 'frame_selector'>('main');
   const [activeTextEffect, setActiveTextEffect] = useState<string | null>(null);
   const [isDraggingCustom, setIsDraggingCustom] = useState(false);
@@ -286,10 +303,80 @@ function CreatorStudio() {
   
   const bgInputRef = useRef<HTMLInputElement>(null);
   const overlayInputRef = useRef<HTMLInputElement>(null);
+  const customFrameInputRef = useRef<HTMLInputElement>(null);
+  const [cropTargetLayerId, setCropTargetLayerId] = useState<string | null>(null);
 
   const [history, setHistory] = useState<HistoryState[]>([]);
   const historyIndexRef = useRef(-1);
   const [clipboard, setClipboard] = useState<Layer | null>(null);
+
+  const handleUndo = useCallback(() => {
+    if (historyIndexRef.current > 0) {
+      const newIndex = historyIndexRef.current - 1;
+      const prevState = history[newIndex];
+      if (!prevState) return;
+      historyIndexRef.current = newIndex;
+      setLayers(prevState.layers);
+      setBackground(prevState.background);
+      setBgOpacity(prevState.bgOpacity);
+      setBackgroundType(prevState.backgroundType);
+      setSolidColor(prevState.solidColor);
+    }
+  }, [history]);
+
+  const handleRedo = useCallback(() => {
+    if (historyIndexRef.current < history.length - 1) {
+      const newIndex = historyIndexRef.current + 1;
+      const nextState = history[newIndex];
+      if (!nextState) return;
+      historyIndexRef.current = newIndex;
+      setLayers(nextState.layers);
+      setBackground(nextState.background);
+      setBgOpacity(nextState.bgOpacity);
+      setBackgroundType(nextState.backgroundType);
+      setSolidColor(nextState.solidColor);
+    }
+  }, [history]);
+
+  const handleCustomFrameUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+      const res = await fetch(`${apiBase}/api/upload`, {
+        method: 'POST',
+        body: formData,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const uploadedUrl = data.url;
+        if (uploadedUrl) {
+          setLayers((prev) => [
+            ...prev,
+            {
+              id: Date.now().toString(),
+              type: 'image_frame',
+              name: 'Custom Frame',
+              frameStyle: `custom:${uploadedUrl}`,
+              shape: 'square',
+              x: 240,
+              y: 420,
+              width: 600,
+              height: 600,
+              visible: true,
+              rotation: 0,
+            },
+          ]);
+          setElementSubPanel('main');
+        }
+      }
+    } catch (err) {
+      console.error('Custom frame upload failed:', err);
+    } finally {
+      e.target.value = '';
+    }
+  };
 
   // Load Google Fonts Library on mount (batched for reliable font loading)
   useEffect(() => {
@@ -542,6 +629,9 @@ function CreatorStudio() {
           textDecoration: l.textDecoration || 'none',
           opacity: l.opacity !== undefined ? l.opacity : 1,
           rotation: l.rotation || 0,
+          flipHorizontal: l.flipHorizontal || false,
+          flipVertical: l.flipVertical || false,
+          arcRadius: l.arcRadius || 0,
           visible: true,
           zIndex: l.zIndex !== undefined ? l.zIndex : 0
         }));
@@ -555,13 +645,17 @@ function CreatorStudio() {
           type: l.type === 'frame' ? 'image_frame' : 'image',
           src: l.url,
           shape: l.type === 'frame' 
-            ? (l.maskShape === 'circle' ? 'circle' : l.maskShape === 'rounded_rect' ? 'rounded-rectangle' : 'square') 
+            ? (['diamond', 'triangle', 'heart', 'hexagon', 'arch', 'oval', 'circle', 'square'].includes(l.frameStyle)
+                ? l.frameStyle
+                : (l.maskShape === 'circle' ? 'circle' : l.maskShape === 'rounded_rect' ? 'rounded-rectangle' : 'square'))
             : undefined,
           x: l.x * w,
           y: l.y * h,
           width: l.width * w,
           height: l.height * h,
           rotation: l.rotation || 0,
+          flipHorizontal: l.flipHorizontal || false,
+          flipVertical: l.flipVertical || false,
           opacity: l.opacity !== undefined ? l.opacity : 1,
           borderWidth: (l.borderWidth || 0) * w,
           borderColor: l.borderColor || '#000000',
@@ -1085,6 +1179,9 @@ function CreatorStudio() {
           lineHeight: l.lineHeight !== undefined ? l.lineHeight : 1.2,
           letterSpacing: l.letterSpacing || 0,
           textTransform: l.textTransform || 'none',
+          flipHorizontal: l.flipHorizontal || false,
+          flipVertical: l.flipVertical || false,
+          arcRadius: l.arcRadius || 0,
           zIndex: idx
         });
       } else if (l.type === 'image_frame' || l.type === 'image') {
@@ -1103,6 +1200,8 @@ function CreatorStudio() {
           width: l.width / w,
           height: l.height / h,
           rotation: l.rotation || 0,
+          flipHorizontal: l.flipHorizontal || false,
+          flipVertical: l.flipVertical || false,
           opacity: l.opacity !== undefined ? l.opacity : 1,
           borderWidth: (l.borderWidth || 0) / w,
           borderColor: l.borderColor || '#000000',
@@ -1188,7 +1287,7 @@ function CreatorStudio() {
       textLayers,
       imageLayers,
       shapeLayers,
-      thumbnailUrl: capturedThumbnailUrl
+      thumbnailUrl: capturedThumbnailUrl || 'admin'
     };
 
     try {
@@ -1254,6 +1353,20 @@ function CreatorStudio() {
     return '0';
   };
 
+  const getShapeClipPath = (layer: Layer | undefined): string | undefined => {
+    if (!layer) return undefined;
+    const shape = layer.shape;
+    if (shape === 'diamond') return 'polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)';
+    if (shape === 'hexagon') return 'polygon(25% 4%, 75% 4%, 100% 50%, 75% 96%, 25% 96%, 0% 50%)';
+    if (shape === 'heart') {
+      return 'polygon(50% 92%, 14% 58%, 4% 36%, 9% 18%, 24% 8%, 40% 14%, 50% 28%, 60% 14%, 76% 8%, 91% 18%, 96% 36%, 86% 58%)';
+    }
+    if (layer.type === 'image_frame' && shape === 'triangle') {
+      return 'polygon(50% 0%, 100% 100%, 0% 100%)';
+    }
+    return undefined;
+  };
+
   const getLayerDisplayName = (layer: Layer, allLayers: Layer[]) => {
     if (layer.name && layer.name.trim() !== '') {
       return layer.name;
@@ -1291,47 +1404,148 @@ function CreatorStudio() {
   };
 
   return (
-    <div className="creator-layout">
-      {/* Left side: Properties & Layers panel */}
-      <aside className="properties-sidebar" style={{ borderLeft: 'none', borderRight: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', height: '100%' }}>
-        <div style={{ marginBottom: '20px' }}>
-          <button onClick={() => router.back()} style={{ color: 'var(--accent-color)', textDecoration: 'none', fontSize: '13px', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '15px', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-            <ChevronLeft size={16} /> Go Back
+    <div className="creator-shell">
+      {/* Full-Width Minimalist Studio Top Bar */}
+      <header className="creator-topbar">
+        <div className="creator-topbar-left">
+          <button
+            type="button"
+            onClick={() => router.back()}
+            className="studio-btn-secondary"
+          >
+            <ChevronLeft size={15} />
+            <span>Back</span>
           </button>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-             <input 
-               value={templateName} 
-               onChange={(e) => setTemplateName(e.target.value)}
-               style={{ flex: 1, padding: '8px 12px', fontWeight: 'bold' }}
-               placeholder="Template Name"
-             />
-             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginRight: '8px' }}>
-               <label style={{ fontSize: '11px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
-                 <input type="checkbox" checked={autoSaveEnabled} onChange={(e) => setAutoSaveEnabled(e.target.checked)} />
-                 Auto-save to Draft
-               </label>
-               {lastSaved && <span style={{ fontSize: '10px', color: 'var(--text-secondary)' }}>Saved {lastSaved.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>}
-             </div>
-             <button className="btn btn-primary" onClick={() => handleSave(false)} style={{ padding: '8px 16px', borderRadius: 'var(--radius-sm)' }}>Save</button>
-          </div>
-          <div style={{ display: 'flex', gap: '8px', marginTop: '10px', alignItems: 'center' }}>
-            <div style={{ flex: 1 }}></div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: '600', color: 'var(--text-secondary)', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-              <input 
-                type="checkbox" 
-                checked={snapToGrid} 
-                onChange={(e) => setSnapToGrid(e.target.checked)} 
-                style={{ width: '16px', height: '16px', accentColor: 'var(--accent-color)', cursor: 'pointer' }}
-              />
-              Snap Grid
-            </label>
-          </div>
+          <input
+            value={templateName}
+            onChange={(e) => setTemplateName(e.target.value)}
+            className="creator-name-input"
+            placeholder="Template Name"
+          />
+          <span className="creator-size-pill">
+            {width} × {height}
+          </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-          <Layers size={16} style={{ color: 'var(--text-secondary)' }} />
-          <h3 style={{ fontSize: '14px', margin: 0, fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text-secondary)' }}>Layers (Drag to reorder)</h3>
+        {/* Center: Undo/Redo, Snap Grid, Saved pill */}
+        <div className="creator-topbar-center">
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <button
+              type="button"
+              className="studio-btn-secondary"
+              onClick={handleUndo}
+              disabled={historyIndexRef.current <= 0}
+              title="Undo (Ctrl+Z)"
+              style={{ padding: '6px 9px' }}
+            >
+              <Undo2 size={14} />
+            </button>
+            <button
+              type="button"
+              className="studio-btn-secondary"
+              onClick={handleRedo}
+              disabled={historyIndexRef.current >= history.length - 1}
+              title="Redo (Ctrl+Shift+Z)"
+              style={{ padding: '6px 9px' }}
+            >
+              <Redo2 size={14} />
+            </button>
+          </div>
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '6px 11px',
+              borderRadius: 8,
+              border: '1px solid #E2E8F0',
+              background: snapToGrid ? '#F1F5F9' : '#FFFFFF',
+              fontSize: 12.5,
+              fontWeight: 600,
+              color: '#111827',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={snapToGrid}
+              onChange={(e) => setSnapToGrid(e.target.checked)}
+              style={{ width: 14, height: 14, accentColor: '#111827', cursor: 'pointer' }}
+            />
+            Snap Grid
+          </label>
+
+          {lastSaved && (
+            <span
+              style={{
+                padding: '4px 10px',
+                borderRadius: 9999,
+                background: '#ECFDF5',
+                color: '#059669',
+                border: '1px solid #A7F3D0',
+                fontSize: 11.5,
+                fontWeight: 600,
+              }}
+            >
+              Saved {lastSaved.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            </span>
+          )}
         </div>
+
+        <div className="creator-topbar-right">
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 12.5,
+              fontWeight: 500,
+              color: '#475569',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={autoSaveEnabled}
+              onChange={(e) => setAutoSaveEnabled(e.target.checked)}
+              style={{ width: 14, height: 14, accentColor: '#111827', cursor: 'pointer' }}
+            />
+            Auto-save Draft
+          </label>
+          <input
+            ref={customFrameInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+            style={{ display: 'none' }}
+            onChange={handleCustomFrameUpload}
+          />
+          <button
+            type="button"
+            className="studio-btn-secondary"
+            onClick={() => handleSave(true)}
+          >
+            Save Draft
+          </button>
+          <button
+            type="button"
+            className="studio-btn-primary"
+            onClick={() => handleSave(false)}
+          >
+            Save &amp; Publish
+          </button>
+        </div>
+      </header>
+
+      <div className="creator-body">
+        <div className="creator-layout">
+          {/* Left side: Spacious Layers panel */}
+          <aside className="properties-sidebar" style={{ borderLeft: 'none', borderRight: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', height: '100%', paddingTop: '18px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+              <Layers size={15} style={{ color: 'var(--text-secondary)' }} />
+              <h3 style={{ fontSize: '12px', margin: 0, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.6px', color: 'var(--text-secondary)' }}>Layers (Drag to reorder)</h3>
+            </div>
         
         {/* Drag and Drop Layer List */}
         <div style={{ flex: 1, overflowY: 'auto' }}>
@@ -1437,14 +1651,11 @@ function CreatorStudio() {
           });
         }}
         style={{
-          backgroundColor: '#E2E8F0',
-          backgroundImage: 'radial-gradient(#CBD5E1 1.5px, transparent 1.5px)',
-          backgroundSize: '24px 24px'
+          backgroundColor: '#F4F6F8',
+          backgroundImage: 'radial-gradient(#CBD5E1 1.25px, transparent 1.25px)',
+          backgroundSize: '22px 22px'
         }}
       >
-        <div style={{ position: 'absolute', top: '24px', color: 'var(--text-secondary)', fontSize: '12px', fontWeight: '500', display: 'flex', alignItems: 'center', gap: '6px', background: 'white', padding: '6px 12px', borderRadius: '20px', boxShadow: 'var(--shadow-sm)' }}>
-          Canvas Size: <span style={{ fontWeight: 'bold' }}>{width} x {height}</span>
-        </div>
         
         <div 
           id="creator-canvas-container"
@@ -1682,15 +1893,69 @@ function CreatorStudio() {
                       boxSizing: 'border-box',
                       border: layer.borderWidth ? `${layer.borderWidth * scale}px solid ${layer.borderColor || '#000000'}` : 'none',
                       borderRadius: getShapeBorderRadius(layer),
+                      clipPath: getShapeClipPath(layer),
                       overflow: layer.type === 'text' ? 'visible' : 'hidden',
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
                       background: layer.type === 'shape' 
                         ? ((layer.shape === 'line' || layer.shape === 'triangle') ? 'transparent' : (layer.color || '#C5A880'))
                         : (layer.type === 'image_frame' ? '#E2E8F0' : 'transparent'),
-                      cursor: layer.type === 'text' ? 'text' : undefined
+                      cursor: layer.type === 'text' ? 'text' : undefined,
+                      transform: (layer.flipHorizontal || layer.flipVertical)
+                        ? `scaleX(${layer.flipHorizontal ? -1 : 1}) scaleY(${layer.flipVertical ? -1 : 1})`
+                        : undefined,
+                      ...(layer.type === 'image_frame' && layer.frameStyle?.startsWith('custom:')
+                        ? {
+                            WebkitMaskImage: `url(${layer.frameStyle.slice('custom:'.length)})`,
+                            maskImage: `url(${layer.frameStyle.slice('custom:'.length)})`,
+                            WebkitMaskSize: 'contain',
+                            maskSize: 'contain',
+                            WebkitMaskPosition: 'center',
+                            maskPosition: 'center',
+                            WebkitMaskRepeat: 'no-repeat',
+                            maskRepeat: 'no-repeat',
+                          }
+                        : {}),
                     }}
                   >
-                    {layer.type === 'text' && (
+                    {layer.type === 'text' && layer.arcRadius && layer.arcRadius !== 0 && editingLayerId !== layer.id ? (
+                      (() => {
+                        const svgW = Math.max(100, (layer.width || 400) * scale);
+                        const svgH = Math.max(80, (layer.height || 140) * scale);
+                        const curve = (layer.arcRadius || 0) * scale;
+                        const pathId = `arc-path-${layer.id}`;
+                        const startY = svgH / 2 + (curve > 0 ? Math.min(svgH * 0.35, curve * 0.4) : -Math.min(svgH * 0.35, Math.abs(curve) * 0.4));
+                        const ctrlY = startY - curve * 1.4;
+                        return (
+                          <svg
+                            width="100%"
+                            height="100%"
+                            viewBox={`0 0 ${svgW} ${svgH}`}
+                            style={{ overflow: 'visible', pointerEvents: 'none' }}
+                          >
+                            <defs>
+                              <path
+                                id={pathId}
+                                d={`M 8 ${startY} Q ${svgW / 2} ${ctrlY} ${svgW - 8} ${startY}`}
+                                fill="none"
+                              />
+                            </defs>
+                            <text
+                              fill={layer.color || '#1E252B'}
+                              fontSize={(layer.fontSize || 16) * scale}
+                              fontFamily={getFontFamilyCss(layer.fontFamily)}
+                              fontWeight={layer.fontWeight || 'normal'}
+                              fontStyle={layer.fontStyle || 'normal'}
+                              letterSpacing={layer.letterSpacing ? `${layer.letterSpacing * scale}px` : undefined}
+                              textAnchor="middle"
+                            >
+                              <textPath href={`#${pathId}`} startOffset="50%">
+                                {layer.content || ''}
+                              </textPath>
+                            </text>
+                          </svg>
+                        );
+                      })()
+                    ) : layer.type === 'text' && (
                       <span 
                         contentEditable={editingLayerId === layer.id}
                         suppressContentEditableWarning={true}
@@ -1870,48 +2135,51 @@ function CreatorStudio() {
       {/* Right side: Tool Grid & Context-Aware Properties Panel */}
       <aside className="tools-sidebar" style={{ borderRight: 'none', borderLeft: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', height: '100%', width: '340px' }}>
         
-        {/* Right sidebar tab selector */}
-        <div style={{ display: 'flex', borderBottom: '1px solid var(--border-color)', marginBottom: '16px', gap: '5px' }}>
-          <button 
-            type="button"
-            onClick={() => { setRightSidebarTab('elements'); setElementSubPanel('main'); }}
-            style={{
-              flex: 1, padding: '12px 0', border: 'none', background: 'none', fontSize: '12px', fontWeight: 'bold',
-              color: rightSidebarTab === 'elements' ? 'var(--accent-color)' : 'var(--text-secondary)',
-              borderBottom: rightSidebarTab === 'elements' ? '2px solid var(--accent-color)' : 'none',
-              cursor: 'pointer'
-            }}
-          >Add Element</button>
-          <button 
-            type="button"
-            onClick={() => { setRightSidebarTab('verses'); setElementSubPanel('main'); }}
-            style={{
-              flex: 1, padding: '12px 0', border: 'none', background: 'none', fontSize: '12px', fontWeight: 'bold',
-              color: rightSidebarTab === 'verses' ? 'var(--accent-color)' : 'var(--text-secondary)',
-              borderBottom: rightSidebarTab === 'verses' ? '2px solid var(--accent-color)' : 'none',
-              cursor: 'pointer'
-            }}
-          >Verses</button>
-          <button 
-            type="button"
-            onClick={() => { setRightSidebarTab('graphics'); setElementSubPanel('main'); }}
-            style={{
-              flex: 1, padding: '12px 0', border: 'none', background: 'none', fontSize: '12px', fontWeight: 'bold',
-              color: rightSidebarTab === 'graphics' ? 'var(--accent-color)' : 'var(--text-secondary)',
-              borderBottom: rightSidebarTab === 'graphics' ? '2px solid var(--accent-color)' : 'none',
-              cursor: 'pointer'
-            }}
-          >Graphics</button>
-          <button 
-            type="button"
-            onClick={() => { setRightSidebarTab('flowers'); setElementSubPanel('main'); }}
-            style={{
-              flex: 1, padding: '12px 0', border: 'none', background: 'none', fontSize: '12px', fontWeight: 'bold',
-              color: rightSidebarTab === 'flowers' ? 'var(--accent-color)' : 'var(--text-secondary)',
-              borderBottom: rightSidebarTab === 'flowers' ? '2px solid var(--accent-color)' : 'none',
-              cursor: 'pointer'
-            }}
-          >Flowers</button>
+        {/* Right sidebar segmented pill tab selector */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            gap: '4px',
+            padding: '4px',
+            background: '#F1F5F9',
+            borderRadius: '10px',
+            marginBottom: '18px',
+          }}
+        >
+          {[
+            { id: 'elements', label: 'Elements' },
+            { id: 'verses', label: 'Verses' },
+            { id: 'flowers', label: 'Flowers' },
+          ].map((tab) => {
+            const active = rightSidebarTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setRightSidebarTab(tab.id as 'elements' | 'verses' | 'flowers');
+                  setElementSubPanel('main');
+                }}
+                style={{
+                  padding: '7px 4px',
+                  border: 'none',
+                  borderRadius: '7px',
+                  fontSize: '12px',
+                  fontWeight: active ? 700 : 600,
+                  color: active ? '#111827' : '#64748B',
+                  background: active ? '#FFFFFF' : 'transparent',
+                  boxShadow: active ? '0 1px 3px rgba(15, 23, 42, 0.08)' : 'none',
+                  cursor: 'pointer',
+                  outline: 'none',
+                  whiteSpace: 'nowrap',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
 
         {/* Tab 1: Elements */}
@@ -1919,48 +2187,88 @@ function CreatorStudio() {
           <div>
             {elementSubPanel === 'main' && (
               <div>
-                <h2 style={{ fontSize: '16px', marginBottom: '12px', fontWeight: 'bold' }}>Add Basic Elements</h2>
-                {/* Sleek Tool Grid */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '24px' }}>
-                  <button 
-                    type="button"
-                    className="aspect-ratio-card" 
-                    style={{ padding: '15px 10px', borderRadius: 'var(--radius-md)' }}
-                    onClick={() => setLayers([...layers, { id: Date.now().toString(), type: 'text', name: 'Text', content: 'New Text', x: 100, y: 100, fontSize: 60, color: '#1E252B', fontFamily: 'Inter', width: 400, height: 100, visible: true, rotation: 0 }])}
-                  >
-                    <Type size={20} style={{ color: 'var(--accent-color)', marginBottom: '6px' }} />
-                    <span style={{ fontSize: '11px', fontWeight: 'bold' }}>Text</span>
-                  </button>
-                  
-                  <button 
-                    type="button"
-                    className="aspect-ratio-card" 
-                    style={{ padding: '15px 10px', borderRadius: 'var(--radius-md)' }}
-                    onClick={() => setElementSubPanel('frame_selector')}
-                  >
-                    <ImageIcon size={20} style={{ color: 'var(--accent-color)', marginBottom: '6px' }} />
-                    <span style={{ fontSize: '11px', fontWeight: 'bold' }}>Frame</span>
-                  </button>
-                  
-                  <button 
-                    type="button"
-                    className="aspect-ratio-card" 
-                    style={{ padding: '15px 10px', borderRadius: 'var(--radius-md)' }}
-                    onClick={() => setElementSubPanel('shape_selector')}
-                  >
-                    <Square size={20} style={{ color: 'var(--accent-color)', marginBottom: '6px' }} />
-                    <span style={{ fontSize: '11px', fontWeight: 'bold' }}>Shape</span>
-                  </button>
-                  
-                  <button 
-                    type="button"
-                    className="aspect-ratio-card" 
-                    style={{ padding: '15px 10px', borderRadius: 'var(--radius-md)' }}
-                    onClick={() => overlayInputRef.current?.click()}
-                  >
-                    <FileImage size={20} style={{ color: 'var(--accent-color)', marginBottom: '6px' }} />
-                    <span style={{ fontSize: '11px', fontWeight: 'bold' }}>Photo</span>
-                  </button>
+                <div style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.6px', color: '#64748B', marginBottom: '10px' }}>
+                  Add Elements
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '22px' }}>
+                  {[
+                    {
+                      label: 'Text',
+                      hint: 'Add typography',
+                      icon: <Type size={18} color="#111827" />,
+                      onClick: () =>
+                        setLayers([
+                          ...layers,
+                          {
+                            id: Date.now().toString(),
+                            type: 'text',
+                            name: 'Text',
+                            content: 'New Text',
+                            x: 100,
+                            y: 100,
+                            fontSize: 60,
+                            color: '#1E252B',
+                            fontFamily: 'Inter',
+                            width: 400,
+                            height: 100,
+                            visible: true,
+                            rotation: 0,
+                          },
+                        ]),
+                    },
+                    {
+                      label: 'Frame',
+                      hint: 'Photo mask',
+                      icon: <ImageIcon size={18} color="#111827" />,
+                      onClick: () => setElementSubPanel('frame_selector'),
+                    },
+                    {
+                      label: 'Shape',
+                      hint: 'Box, circle, line',
+                      icon: <Square size={18} color="#111827" />,
+                      onClick: () => setElementSubPanel('shape_selector'),
+                    },
+                    {
+                      label: 'Photo',
+                      hint: 'Upload image',
+                      icon: <FileImage size={18} color="#111827" />,
+                      onClick: () => overlayInputRef.current?.click(),
+                    },
+                  ].map((el) => (
+                    <button
+                      key={el.label}
+                      type="button"
+                      className="aspect-ratio-card"
+                      style={{
+                        padding: '12px 10px',
+                        borderRadius: '11px',
+                        border: '1px solid #E2E8F0',
+                        background: '#FFFFFF',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: '6px',
+                        outline: 'none',
+                      }}
+                      onClick={el.onClick}
+                    >
+                      <div
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: 9,
+                          background: '#F1F5F9',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        {el.icon}
+                      </div>
+                      <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#111827' }}>{el.label}</span>
+                      <span style={{ fontSize: '10.5px', color: '#64748B', lineHeight: 1.1 }}>{el.hint}</span>
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
@@ -2070,6 +2378,45 @@ function CreatorStudio() {
                   >
                     <div style={{ width: '24px', height: '3px', background: 'var(--accent-color)', margin: '8px 0 9px 0' }} />
                     <span style={{ fontSize: '11px', fontWeight: 'bold' }}>Line Spacer</span>
+                  </button>
+
+                  <button 
+                    type="button"
+                    className="aspect-ratio-card" 
+                    style={{ padding: '12px 8px', borderRadius: 'var(--radius-md)' }}
+                    onClick={() => {
+                      setLayers([...layers, { id: Date.now().toString(), type: 'shape', name: 'Diamond', shape: 'diamond', color: '#C5A880', x: 250, y: 250, width: 200, height: 200, visible: true, rotation: 0 }]);
+                      setElementSubPanel('main');
+                    }}
+                  >
+                    <Diamond size={20} style={{ color: 'var(--accent-color)', marginBottom: '6px' }} />
+                    <span style={{ fontSize: '11px', fontWeight: 'bold' }}>Diamond</span>
+                  </button>
+
+                  <button 
+                    type="button"
+                    className="aspect-ratio-card" 
+                    style={{ padding: '12px 8px', borderRadius: 'var(--radius-md)' }}
+                    onClick={() => {
+                      setLayers([...layers, { id: Date.now().toString(), type: 'shape', name: 'Heart', shape: 'heart', color: '#C5A880', x: 250, y: 250, width: 200, height: 200, visible: true, rotation: 0 }]);
+                      setElementSubPanel('main');
+                    }}
+                  >
+                    <Heart size={20} style={{ color: 'var(--accent-color)', marginBottom: '6px' }} />
+                    <span style={{ fontSize: '11px', fontWeight: 'bold' }}>Heart</span>
+                  </button>
+
+                  <button 
+                    type="button"
+                    className="aspect-ratio-card" 
+                    style={{ padding: '12px 8px', borderRadius: 'var(--radius-md)' }}
+                    onClick={() => {
+                      setLayers([...layers, { id: Date.now().toString(), type: 'shape', name: 'Hexagon', shape: 'hexagon', color: '#C5A880', x: 250, y: 250, width: 200, height: 200, visible: true, rotation: 0 }]);
+                      setElementSubPanel('main');
+                    }}
+                  >
+                    <Hexagon size={20} style={{ color: 'var(--accent-color)', marginBottom: '6px' }} />
+                    <span style={{ fontSize: '11px', fontWeight: 'bold' }}>Hexagon</span>
                   </button>
                 </div>
               </div>
@@ -2206,6 +2553,68 @@ function CreatorStudio() {
                     type="button"
                     className="aspect-ratio-card" 
                     style={{ padding: '10px 6px', borderRadius: 'var(--radius-md)' }}
+                    onClick={() => customFrameInputRef.current?.click()}
+                  >
+                    <Upload size={20} style={{ color: '#111827', marginBottom: '4px' }} />
+                    <span style={{ fontSize: '10px', fontWeight: 'bold' }}>Custom Mask</span>
+                  </button>
+
+                  <button 
+                    type="button"
+                    className="aspect-ratio-card" 
+                    style={{ padding: '10px 6px', borderRadius: 'var(--radius-md)' }}
+                    onClick={() => {
+                      setLayers([...layers, { id: Date.now().toString(), type: 'image_frame', name: 'Diamond Frame', shape: 'diamond', frameStyle: 'diamond', x: 200, y: 200, width: 300, height: 300, visible: true, src: null, rotation: 0 }]);
+                      setElementSubPanel('main');
+                    }}
+                  >
+                    <Diamond size={20} style={{ color: '#111827', marginBottom: '4px' }} />
+                    <span style={{ fontSize: '10px', fontWeight: 'bold' }}>Diamond Frame</span>
+                  </button>
+
+                  <button 
+                    type="button"
+                    className="aspect-ratio-card" 
+                    style={{ padding: '10px 6px', borderRadius: 'var(--radius-md)' }}
+                    onClick={() => {
+                      setLayers([...layers, { id: Date.now().toString(), type: 'image_frame', name: 'Triangle Frame', shape: 'triangle', frameStyle: 'triangle', x: 200, y: 200, width: 300, height: 300, visible: true, src: null, rotation: 0 }]);
+                      setElementSubPanel('main');
+                    }}
+                  >
+                    <div style={{ width: 0, height: 0, borderLeft: '12px solid transparent', borderRight: '12px solid transparent', borderBottom: '20px solid #111827', marginBottom: '4px' }} />
+                    <span style={{ fontSize: '10px', fontWeight: 'bold' }}>Triangle Frame</span>
+                  </button>
+
+                  <button 
+                    type="button"
+                    className="aspect-ratio-card" 
+                    style={{ padding: '10px 6px', borderRadius: 'var(--radius-md)' }}
+                    onClick={() => {
+                      setLayers([...layers, { id: Date.now().toString(), type: 'image_frame', name: 'Heart Frame', shape: 'heart', frameStyle: 'heart', x: 200, y: 200, width: 300, height: 300, visible: true, src: null, rotation: 0 }]);
+                      setElementSubPanel('main');
+                    }}
+                  >
+                    <Heart size={20} style={{ color: '#111827', marginBottom: '4px' }} />
+                    <span style={{ fontSize: '10px', fontWeight: 'bold' }}>Heart Frame</span>
+                  </button>
+
+                  <button 
+                    type="button"
+                    className="aspect-ratio-card" 
+                    style={{ padding: '10px 6px', borderRadius: 'var(--radius-md)' }}
+                    onClick={() => {
+                      setLayers([...layers, { id: Date.now().toString(), type: 'image_frame', name: 'Hexagon Frame', shape: 'hexagon', frameStyle: 'hexagon', x: 200, y: 200, width: 300, height: 300, visible: true, src: null, rotation: 0 }]);
+                      setElementSubPanel('main');
+                    }}
+                  >
+                    <Hexagon size={20} style={{ color: '#111827', marginBottom: '4px' }} />
+                    <span style={{ fontSize: '10px', fontWeight: 'bold' }}>Hexagon Frame</span>
+                  </button>
+
+                  <button 
+                    type="button"
+                    className="aspect-ratio-card" 
+                    style={{ padding: '10px 6px', borderRadius: 'var(--radius-md)' }}
                     onClick={() => {
                       setLayers([...layers, { id: Date.now().toString(), type: 'image_frame', name: 'Elegant Arch Frame', shape: 'arch', frameStyle: 'gold', x: 200, y: 200, width: 300, height: 400, visible: true, src: null, rotation: 0 }]);
                       setElementSubPanel('main');
@@ -2263,73 +2672,7 @@ function CreatorStudio() {
           </div>
         )}
 
-        {/* Tab 3: Graphics */}
-        {rightSidebarTab === 'graphics' && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflowY: 'hidden' }}>
-            <h2 style={{ fontSize: '16px', marginBottom: '8px', fontWeight: 'bold' }}>Memorial Graphics</h2>
-            <p style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '15px' }}>Click to insert stickers and borders.</p>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', overflowY: 'auto', paddingRight: '5px', flex: 1, maxHeight: '350px' }}>
-              
-              {/* Graphic 1: Classic Cross */}
-              <button
-                type="button"
-                className="aspect-ratio-card"
-                style={{ padding: '10px', height: '100px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}
-                onClick={() => {
-                  const svgCross = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M 45,10 H 55 V 35 H 80 V 45 H 55 V 90 H 45 V 45 H 20 V 35 H 45 Z" fill="%231E252B"/></svg>`;
-                  setLayers([...layers, { id: Date.now().toString(), type: 'image', name: 'Latin Cross', src: svgCross, x: 440, y: 100, width: 200, height: 200, visible: true, rotation: 0 }]);
-                }}
-              >
-                <svg viewBox="0 0 100 100" width="36" height="36"><path d="M 45,10 H 55 V 35 H 80 V 45 H 55 V 90 H 45 V 45 H 20 V 35 H 45 Z" fill="var(--text-primary)" /></svg>
-                <span style={{ fontSize: '10px', marginTop: '6px', fontWeight: 'bold' }}>Latin Cross</span>
-              </button>
-
-              {/* Graphic 2: Candle */}
-              <button
-                type="button"
-                className="aspect-ratio-card"
-                style={{ padding: '10px', height: '100px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}
-                onClick={() => {
-                  const svgCandle = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M 42,55 H 58 V 95 H 42 Z M 50,15 C 55,28 50,45 50,45 C 50,45 45,28 50,15 Z" fill="%23C5A880"/><path d="M 40,95 H 60" stroke="%231E252B" stroke-width="4"/></svg>`;
-                  setLayers([...layers, { id: Date.now().toString(), type: 'image', name: 'Memorial Candle', src: svgCandle, x: 440, y: 100, width: 200, height: 200, visible: true, rotation: 0 }]);
-                }}
-              >
-                <svg viewBox="0 0 100 100" width="36" height="36"><path d="M 42,55 H 58 V 95 H 42 Z M 50,15 C 55,28 50,45 50,45 C 50,45 45,28 50,15 Z" fill="var(--accent-color)"/><path d="M 40,95 H 60" stroke="var(--text-primary)" strokeWidth="4"/></svg>
-                <span style={{ fontSize: '10px', marginTop: '6px', fontWeight: 'bold' }}>Candle</span>
-              </button>
-
-              {/* Graphic 3: Dove */}
-              <button
-                type="button"
-                className="aspect-ratio-card"
-                style={{ padding: '10px', height: '100px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}
-                onClick={() => {
-                  const svgDove = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M 70,30 C 50,25 35,40 30,55 C 25,60 15,55 10,65 C 20,70 30,65 35,60 C 45,55 55,60 65,55 C 75,50 80,40 70,30 Z" fill="%231E252B"/></svg>`;
-                  setLayers([...layers, { id: Date.now().toString(), type: 'image', name: 'Peace Dove', src: svgDove, x: 440, y: 100, width: 200, height: 200, visible: true, rotation: 0 }]);
-                }}
-              >
-                <svg viewBox="0 0 100 100" width="36" height="36"><path d="M 70,30 C 50,25 35,40 30,55 C 25,60 15,55 10,65 C 20,70 30,65 35,60 C 45,55 55,60 65,55 C 75,50 80,40 70,30 Z" fill="var(--text-primary)" /></svg>
-                <span style={{ fontSize: '10px', marginTop: '6px', fontWeight: 'bold' }}>Dove</span>
-              </button>
-
-              {/* Graphic 4: Elegant Border Frame */}
-              <button
-                type="button"
-                className="aspect-ratio-card"
-                style={{ padding: '10px', height: '100px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}
-                onClick={() => {
-                  const svgBorder = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none"><rect x="5" y="5" width="90" height="90" stroke="%23C5A880" stroke-width="4"/><rect x="10" y="10" width="80" height="80" stroke="%231E252B" stroke-width="1"/></svg>`;
-                  setLayers([...layers, { id: Date.now().toString(), type: 'image', name: 'Ornamental Border', src: svgBorder, x: 54, y: 54, width: 972, height: 972, visible: true, rotation: 0 }]);
-                }}
-              >
-                <svg viewBox="0 0 100 100" width="36" height="36" fill="none"><rect x="10" y="10" width="80" height="80" stroke="var(--accent-color)" strokeWidth="4"/><rect x="20" y="20" width="60" height="60" stroke="var(--text-primary)" strokeWidth="1"/></svg>
-                <span style={{ fontSize: '10px', marginTop: '6px', fontWeight: 'bold' }}>Border</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Tab 4: Flowers */}
+        {/* Tab 3: Flowers */}
         {rightSidebarTab === 'flowers' && (
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflowY: 'hidden' }}>
             <h2 style={{ fontSize: '16px', marginBottom: '8px', fontWeight: 'bold' }}>Floral Designs</h2>
@@ -2488,46 +2831,193 @@ function CreatorStudio() {
                   >+15°</button>
                 </div>
               </div>
+
+              {/* Flip & Precision Nudge Controls */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '14px' }}>
+                <label style={{ fontSize: '11px', fontWeight: 'bold', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Flip &amp; Nudge</label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => updateLayer(activeLayer.id, { flipHorizontal: !activeLayer.flipHorizontal })}
+                    className="btn btn-secondary"
+                    style={{
+                      padding: '6px 8px',
+                      fontSize: '11.5px',
+                      background: activeLayer.flipHorizontal ? '#111827' : undefined,
+                      color: activeLayer.flipHorizontal ? '#FFFFFF' : undefined,
+                    }}
+                  >
+                    <FlipHorizontal2 size={14} /> Flip H
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateLayer(activeLayer.id, { flipVertical: !activeLayer.flipVertical })}
+                    className="btn btn-secondary"
+                    style={{
+                      padding: '6px 8px',
+                      fontSize: '11.5px',
+                      background: activeLayer.flipVertical ? '#111827' : undefined,
+                      color: activeLayer.flipVertical ? '#FFFFFF' : undefined,
+                    }}
+                  >
+                    <FlipVertical2 size={14} /> Flip V
+                  </button>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px' }}>
+                  <button type="button" onClick={() => updateLayer(activeLayer.id, { x: activeLayer.x - 5 })} className="btn btn-secondary" style={{ padding: '6px 0' }} title="Nudge Left 5px">
+                    <ArrowLeft size={14} />
+                  </button>
+                  <button type="button" onClick={() => updateLayer(activeLayer.id, { y: activeLayer.y - 5 })} className="btn btn-secondary" style={{ padding: '6px 0' }} title="Nudge Up 5px">
+                    <ArrowUp size={14} />
+                  </button>
+                  <button type="button" onClick={() => updateLayer(activeLayer.id, { y: activeLayer.y + 5 })} className="btn btn-secondary" style={{ padding: '6px 0' }} title="Nudge Down 5px">
+                    <ArrowDown size={14} />
+                  </button>
+                  <button type="button" onClick={() => updateLayer(activeLayer.id, { x: activeLayer.x + 5 })} className="btn btn-secondary" style={{ padding: '6px 0' }} title="Nudge Right 5px">
+                    <ArrowRight size={14} />
+                  </button>
+                </div>
+              </div>
             </div>
           )}
           
           {/* Case 1: No active layer - Canvas Properties */}
           {!activeLayer && (
             <div>
-              <h3 style={{ fontSize: '14px', margin: '0 0 16px 0', textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text-secondary)', fontWeight: 'bold' }}>Canvas Properties</h3>
+              <div style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.6px', color: '#64748B', marginBottom: '12px' }}>
+                Canvas Background
+              </div>
               
-              {/* Tab Headers */}
-              <div style={{ display: 'flex', borderBottom: '1px solid var(--border-color)', marginBottom: '18px', gap: '5px' }}>
-                <button 
+              {/* Segmented Pill Toggle */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: '4px',
+                  padding: '4px',
+                  background: '#F1F5F9',
+                  borderRadius: '10px',
+                  marginBottom: '16px',
+                }}
+              >
+                <button
+                  type="button"
                   onClick={() => setBackgroundType('color')}
                   style={{
-                    flex: 1, padding: '8px 0', border: 'none', background: 'none', fontSize: '12px', fontWeight: 'bold',
-                    color: backgroundType === 'color' ? 'var(--accent-color)' : 'var(--text-secondary)',
-                    borderBottom: backgroundType === 'color' ? '2px solid var(--accent-color)' : 'none',
-                    cursor: 'pointer'
+                    padding: '7px 0',
+                    border: 'none',
+                    borderRadius: '7px',
+                    fontSize: '12px',
+                    fontWeight: backgroundType === 'color' ? 700 : 600,
+                    color: backgroundType === 'color' ? '#111827' : '#64748B',
+                    background: backgroundType === 'color' ? '#FFFFFF' : 'transparent',
+                    boxShadow: backgroundType === 'color' ? '0 1px 3px rgba(15, 23, 42, 0.08)' : 'none',
+                    cursor: 'pointer',
+                    outline: 'none',
                   }}
-                >Solid</button>
-                <button 
+                >
+                  Solid Color
+                </button>
+                <button
+                  type="button"
                   onClick={() => setBackgroundType('image')}
                   style={{
-                    flex: 1, padding: '8px 0', border: 'none', background: 'none', fontSize: '12px', fontWeight: 'bold',
-                    color: backgroundType === 'image' ? 'var(--accent-color)' : 'var(--text-secondary)',
-                    borderBottom: backgroundType === 'image' ? '2px solid var(--accent-color)' : 'none',
-                    cursor: 'pointer'
+                    padding: '7px 0',
+                    border: 'none',
+                    borderRadius: '7px',
+                    fontSize: '12px',
+                    fontWeight: backgroundType === 'image' ? 700 : 600,
+                    color: backgroundType === 'image' ? '#111827' : '#64748B',
+                    background: backgroundType === 'image' ? '#FFFFFF' : 'transparent',
+                    boxShadow: backgroundType === 'image' ? '0 1px 3px rgba(15, 23, 42, 0.08)' : 'none',
+                    cursor: 'pointer',
+                    outline: 'none',
                   }}
-                >Image</button>
+                >
+                  Image
+                </button>
               </div>
 
               {/* Tab Body: Solid Color */}
               {backgroundType === 'color' && (
                 <div className="input-group">
-                  <label>Background Color</label>
-                  <input 
-                    type="color" 
-                    value={solidColor} 
-                    onChange={(e) => setSolidColor(e.target.value)}
-                    style={{ padding: '0', height: '40px', cursor: 'pointer' }}
-                  />
+                  <label style={{ fontSize: '11.5px', fontWeight: 600, color: '#475569' }}>Color &amp; Presets</label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                    <input 
+                      type="color" 
+                      value={solidColor} 
+                      onChange={(e) => setSolidColor(e.target.value)}
+                      style={{ width: 40, height: 36, padding: 2, borderRadius: 8, border: '1px solid #E2E8F0', cursor: 'pointer', flexShrink: 0, outline: 'none' }}
+                    />
+                    <input
+                      type="text"
+                      value={solidColor.toUpperCase()}
+                      onChange={(e) => setSolidColor(e.target.value)}
+                      style={{ flex: 1, padding: '7px 10px', borderRadius: 8, border: '1px solid #E2E8F0', fontSize: 12.5, fontWeight: 600, color: '#111827', outline: 'none' }}
+                    />
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                    {[
+                      { hex: '#FFFFFF', name: 'Pure White' },
+                      { hex: '#FAF9F6', name: 'Off-White' },
+                      { hex: '#FFFDD0', name: 'Soft Ivory' },
+                      { hex: '#F1F5F9', name: 'Dove Grey' },
+                      { hex: '#EDE4D8', name: 'Warm Sand' },
+                      { hex: '#FDF2ED', name: 'Soft Peach' },
+                      { hex: '#1B2430', name: 'Charcoal' },
+                      { hex: '#0F172A', name: 'Midnight' },
+                    ].map((swatch) => {
+                      const isSel = solidColor.toLowerCase() === swatch.hex.toLowerCase();
+                      return (
+                        <button
+                          key={swatch.hex}
+                          type="button"
+                          onClick={() => setSolidColor(swatch.hex)}
+                          title={`${swatch.name} (${swatch.hex})`}
+                          style={{
+                            height: 30,
+                            borderRadius: 8,
+                            background: swatch.hex,
+                            border: isSel ? '2px solid #FFFFFF' : '1px solid #CBD5E1',
+                            boxShadow: isSel ? '0 0 0 2px #111827' : 'none',
+                            cursor: 'pointer',
+                            outline: 'none',
+                            transition: 'transform 0.1s ease',
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  <div
+                    style={{
+                      marginTop: 18,
+                      padding: '12px',
+                      borderRadius: 10,
+                      background: '#F8FAFC',
+                      border: '1px solid #E2E8F0',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: '#111827' }}>Mobile Canvas</div>
+                      <div style={{ fontSize: 11, color: '#64748B' }}>{width} × {height} px • {layers.length} layers</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBackgroundType('color');
+                        setSolidColor('#FFFFFF');
+                      }}
+                      className="studio-btn-secondary"
+                      style={{ padding: '5px 10px', fontSize: 11.5 }}
+                    >
+                      Reset Bg
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -2890,6 +3380,16 @@ function CreatorStudio() {
                     onChange={(e) => updateLayer(activeLayer.id, { lineHeight: Number(e.target.value) })}
                     style={{ width: '100%', accentColor: 'var(--accent-color)', cursor: 'pointer' }}
                   />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: '600', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                    <span>Text Curve (Arc)</span>
+                    <span>{activeLayer.arcRadius || 0}</span>
+                  </div>
+                  <input 
+                    type="range" min="-100" max="100" step="5"
+                    value={activeLayer.arcRadius || 0} 
+                    onChange={(e) => updateLayer(activeLayer.id, { arcRadius: Number(e.target.value) })}
+                    style={{ width: '100%', accentColor: 'var(--accent-color)', cursor: 'pointer' }}
+                  />
                 </div>
               </div>
 
@@ -3162,6 +3662,10 @@ function CreatorStudio() {
                     <option value="rounded-rectangle">Rounded Rectangle</option>
                     <option value="oval">Oval</option>
                     <option value="arch">Arch</option>
+                    <option value="diamond">Diamond</option>
+                    <option value="triangle">Triangle</option>
+                    <option value="heart">Heart</option>
+                    <option value="hexagon">Hexagon</option>
                   </select>
                 </div>
               )}
@@ -3196,6 +3700,16 @@ function CreatorStudio() {
                 >
                   <FileImage size={16} /> Upload New Photo
                 </button>
+                {activeLayer.src && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ width: '100%', marginTop: '8px', gap: '8px' }}
+                    onClick={() => setCropTargetLayerId(activeLayer.id)}
+                  >
+                    <Crop size={15} /> Crop Photo
+                  </button>
+                )}
               </div>
 
               {activeLayer.src && (
@@ -3319,7 +3833,27 @@ function CreatorStudio() {
           {/* Case 4: Shape Layer Active */}
           {activeLayer && activeLayer.type === 'shape' && (
             <div>
-              <h3 style={{ fontSize: '14px', margin: '0 0 16px 0', textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text-secondary)', fontWeight: 'bold' }}>Edit Shape</h3>
+              <h3 style={{ fontSize: '14px', margin: '0 0 12px 0', textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text-secondary)', fontWeight: 'bold' }}>Edit Shape</h3>
+
+              {activeLayer.shape !== 'line' && (
+                <button
+                  type="button"
+                  className="studio-btn-primary"
+                  style={{ width: '100%', marginBottom: '16px', padding: '8px 12px', fontSize: '12px' }}
+                  onClick={() => {
+                    const s = activeLayer.shape || 'circle';
+                    updateLayer(activeLayer.id, {
+                      type: 'image_frame',
+                      shape: s,
+                      frameStyle: s,
+                      src: null,
+                      name: `${activeLayer.name || s} Frame`,
+                    });
+                  }}
+                >
+                  <ImageIcon size={14} /> Use Shape as Photo Frame
+                </button>
+              )}
               
               {/* Tab Headers for Shape Fill */}
               <div style={{ display: 'flex', borderBottom: '1px solid var(--border-color)', marginBottom: '18px', gap: '5px' }}>
@@ -3669,7 +4203,7 @@ function CreatorStudio() {
             width: Math.abs(selectionBox.startX - selectionBox.currentX),
             height: Math.abs(selectionBox.startY - selectionBox.currentY),
             border: '1.5px solid var(--accent-color)',
-            backgroundColor: 'rgba(197, 168, 128, 0.12)',
+            backgroundColor: 'rgba(17, 24, 39, 0.08)',
             zIndex: 999999,
             pointerEvents: 'none',
             borderRadius: '1px'
@@ -3678,6 +4212,29 @@ function CreatorStudio() {
       )}
         </div>
       </aside>
+    </div>
+      </div>
+
+      {cropTargetLayerId && (() => {
+        const target = layers.find((l) => l.id === cropTargetLayerId);
+        if (!target || !target.src) return null;
+        return (
+          <PhotoCropModal
+            imageUrl={target.src}
+            aspectRatio={(target.width || 300) / (target.height || 300)}
+            onCancel={() => setCropTargetLayerId(null)}
+            onApply={(croppedUrl) => {
+              updateLayer(target.id, {
+                src: croppedUrl,
+                imageScale: 1,
+                imageOffsetX: 0,
+                imageOffsetY: 0,
+              });
+              setCropTargetLayerId(null);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }

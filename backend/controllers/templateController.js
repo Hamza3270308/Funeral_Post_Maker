@@ -17,7 +17,9 @@ exports.getTemplates = async (req, res) => {
 // @access  Admin (for web dashboard)
 exports.getAdminTemplates = async (req, res) => {
   try {
-    const templates = await Template.find().sort({ createdAt: -1 });
+    const templates = await Template.find({
+      thumbnailUrl: { $not: /^user:/i }
+    }).sort({ createdAt: -1 });
     res.json(templates);
   } catch (error) {
     res.status(500).json({ message: 'Server Error', error: error.message });
@@ -81,6 +83,61 @@ exports.deleteTemplate = async (req, res) => {
       return res.status(404).json({ message: 'Template not found' });
     }
     res.json({ message: 'Template removed successfully' });
+  } catch (error) {
+    res.status(500).json({ message: 'Server Error', error: error.message });
+  }
+};
+
+// @desc    Track template engagement (view, download, favorite, unfavorite)
+// @route   POST /api/templates/:id/track
+// @access  Public
+exports.trackTemplateAction = async (req, res) => {
+  try {
+    const { action } = req.body || {};
+    const validActions = ['view', 'download', 'favorite', 'unfavorite'];
+    if (!validActions.includes(action)) {
+      return res.status(400).json({ message: 'Invalid action' });
+    }
+
+    const inc = {};
+    if (action === 'view') {
+      inc.viewsCount = 1;
+      inc.recentActivityCount = 1;
+    } else if (action === 'download') {
+      inc.downloadsCount = 1;
+      inc.recentActivityCount = 3;
+    } else if (action === 'favorite') {
+      inc.favoritesCount = 1;
+      inc.recentActivityCount = 2;
+    } else if (action === 'unfavorite') {
+      inc.favoritesCount = -1;
+    }
+
+    const update = { $inc: inc };
+    if (action !== 'unfavorite') {
+      update.$set = { lastEngagedAt: new Date() };
+    }
+
+    const template = await Template.findByIdAndUpdate(
+      req.params.id,
+      update,
+      { new: true }
+    );
+    if (!template) {
+      return res.status(404).json({ message: 'Template not found' });
+    }
+
+    if (template.favoritesCount < 0) {
+      template.favoritesCount = 0;
+      await template.save();
+    }
+
+    res.json({
+      viewsCount: template.viewsCount || 0,
+      downloadsCount: template.downloadsCount || 0,
+      favoritesCount: template.favoritesCount || 0,
+      recentActivityCount: template.recentActivityCount || 0,
+    });
   } catch (error) {
     res.status(500).json({ message: 'Server Error', error: error.message });
   }

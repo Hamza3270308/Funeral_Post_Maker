@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
+import AdminAuthGate from "../components/AdminAuthGate";
 
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Funeral Post Maker Dashboard",
-  description: "Admin dashboard to manage funeral post templates",
+  title: "Post Maker — Mobile Template Studio",
+  description: "Admin studio to create and manage mobile editable templates",
 };
 
 export default function RootLayout({
@@ -16,7 +17,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className={inter.className} suppressHydrationWarning>{children}</body>
+      <body className={inter.className} suppressHydrationWarning>
+        <AdminAuthGate>{children}</AdminAuthGate>
+      </body>
     </html>
   );
 }

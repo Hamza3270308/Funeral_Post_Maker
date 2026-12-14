@@ -44,6 +44,7 @@ class CanvasOverlayItem {
   final MemorialGraphic graphic;
   Offset position;
   double scale;
+  double aspectRatio;
   double rotation;
   Color color;
   int zIndex;
@@ -59,6 +60,7 @@ class CanvasOverlayItem {
     required this.graphic,
     required this.position,
     this.scale = 1.0,
+    this.aspectRatio = 1.0,
     this.rotation = 0.0,
     required this.color,
     this.zIndex = 100, // Default to a high number so new overlays go on top initially
@@ -76,6 +78,7 @@ class CanvasOverlayItem {
       graphic: graphic,
       position: Offset(position.dx, position.dy),
       scale: scale,
+      aspectRatio: aspectRatio,
       rotation: rotation,
       color: color,
       zIndex: zIndex,

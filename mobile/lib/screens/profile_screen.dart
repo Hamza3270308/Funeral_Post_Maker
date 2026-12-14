@@ -26,8 +26,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
           builder: (context, authSnapshot) {
             final user = AuthService.instance.currentUser;
             
-            final isGuest = settings.isGuest;
-            final displayName = isGuest ? 'Guest User' : (user?.displayName ?? settings.name);
+            final isGuest = settings.isGuest && user == null;
+            final customName = settings.name.trim();
+            final hasCustomName = customName.isNotEmpty && customName != 'Alex Johnson';
+            final displayName = hasCustomName
+                ? customName
+                : (user?.displayName != null && user!.displayName!.trim().isNotEmpty
+                    ? user.displayName!.trim()
+                    : (isGuest ? 'Guest User' : 'Guest User'));
             final email = isGuest ? 'Guest accounts cannot save designs' : (user?.email ?? 'Not signed in');
             final photoUrl = user?.photoURL;
             final initials = _getInitials(displayName);
@@ -113,7 +119,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ),
                   IconButton(
-                    onPressed: () => _showEditNameDialog(context, settings.name),
+                    onPressed: () => _showEditNameDialog(context, displayName),
                     icon: const Icon(Icons.edit_outlined, color: AppTheme.textDark),
                   ),
                 ],
@@ -379,15 +385,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final controller = TextEditingController(text: currentName);
     showModalBottomSheet(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) {
+      builder: (sheetCtx) {
+        final bottomInset = MediaQuery.of(sheetCtx).viewInsets.bottom;
+        final safeBottom = MediaQuery.of(sheetCtx).padding.bottom;
         return Padding(
           padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewInsets.bottom,
+            bottom: bottomInset,
           ),
           child: Container(
-            padding: const EdgeInsets.all(24),
+            padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + safeBottom),
             decoration: const BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -408,6 +417,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const SizedBox(height: 16),
                 TextField(
                   controller: controller,
+                  autofocus: true,
                   decoration: InputDecoration(
                     hintText: 'Enter your name',
                     border: OutlineInputBorder(
@@ -426,9 +436,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
-                    onPressed: () {
-                      UserSettingsService.instance.setName(controller.text);
-                      Navigator.pop(context);
+                    onPressed: () async {
+                      final trimmed = controller.text.trim();
+                      if (trimmed.isNotEmpty) {
+                        await UserSettingsService.instance.setName(trimmed);
+                        try {
+                          await AuthService.instance.currentUser?.updateDisplayName(trimmed);
+                        } catch (_) {}
+                      }
+                      if (sheetCtx.mounted) {
+                        Navigator.pop(sheetCtx);
+                      }
                     },
                     child: const Text('Save Changes'),
                   ),

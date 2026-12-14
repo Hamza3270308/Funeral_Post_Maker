@@ -21,17 +21,23 @@ class AdService {
   static const String testInterstitialAdId = 'ca-app-pub-3940256099942544/1033173712';
   static const String testRewardedAdId = 'ca-app-pub-3940256099942544/5224354917';
 
+  // --- Local Ad-Free Override (Set to false ONLY when building final Play Store .aab or Test-Ad APK) ---
+  static const bool kLocalAdFreeMode = true;
+
+  // --- Force Official Google Test Ad Unit IDs (Set to true for physical device ad testing; false for Play Store .aab) ---
+  static const bool kForceGoogleTestAds = false;
+
   // --- State Flags ---
   bool _isInitialized = false;
   bool _hasShownAppOpenThisSession = false;
 
   // --- Remote Config Values & Kill Switches ---
-  bool _adsEnabled = true; // Master Kill Switch
+  bool _adsEnabled = !kLocalAdFreeMode; // Master Kill Switch
   bool _appOpenAdsEnabled = true;
   bool _interstitialAdsEnabled = true;
   bool _rewardedAdsEnabled = true;
-  int _interstitialActionCounterThreshold = 10; // Trigger interstitial at 10 actions
-  static const int _interstitialPreloadThreshold = 8; // Preload just-in-time at 8th action
+  int _interstitialActionCounterThreshold = 8; // Trigger interstitial at 8 actions
+  static const int _interstitialPreloadThreshold = 6; // Preload just-in-time at 6th action
   int _appOpenTimeoutSeconds = 8; // 8 seconds timeout
 
   String _appOpenAdUnitId = defaultAppOpenAdId;
@@ -45,16 +51,18 @@ class AdService {
   InterstitialAd? _interstitialAd;
   bool _isInterstitialLoading = false;
   int _currentActionCount = 0;
+  DateTime? _lastInterstitialShownAt;
+  static const Duration _minInterstitialInterval = Duration(seconds: 60);
 
   RewardedAd? _rewardedAd;
   bool _isRewardedLoading = false;
 
   // --- Getters ---
   bool get isInitialized => _isInitialized;
-  bool get isAdsEnabled => _adsEnabled;
-  bool get isAppOpenAdsEnabled => _adsEnabled && _appOpenAdsEnabled;
-  bool get isInterstitialAdsEnabled => _adsEnabled && _interstitialAdsEnabled;
-  bool get isRewardedAdsEnabled => _adsEnabled && _rewardedAdsEnabled;
+  bool get isAdsEnabled => !kLocalAdFreeMode && _adsEnabled;
+  bool get isAppOpenAdsEnabled => !kLocalAdFreeMode && _adsEnabled && _appOpenAdsEnabled;
+  bool get isInterstitialAdsEnabled => !kLocalAdFreeMode && _adsEnabled && _interstitialAdsEnabled;
+  bool get isRewardedAdsEnabled => !kLocalAdFreeMode && _adsEnabled && _rewardedAdsEnabled;
   int get appOpenTimeoutSeconds => _appOpenTimeoutSeconds;
   bool get hasShownAppOpenThisSession => _hasShownAppOpenThisSession;
   bool get isRewardedLoading => _isRewardedLoading;
@@ -62,23 +70,29 @@ class AdService {
 
   // --- Safe Ad Unit ID Getters (Force Google Test IDs in Debug/Testing) ---
   String get appOpenAdUnitId {
-    if (kDebugMode) return testAppOpenAdId;
+    if (kDebugMode || kLocalAdFreeMode || kForceGoogleTestAds) return testAppOpenAdId;
     return _appOpenAdUnitId;
   }
 
   String get interstitialAdUnitId {
-    if (kDebugMode) return testInterstitialAdId;
+    if (kDebugMode || kLocalAdFreeMode || kForceGoogleTestAds) return testInterstitialAdId;
     return _interstitialAdUnitId;
   }
 
   String get rewardedAdUnitId {
-    if (kDebugMode) return testRewardedAdId;
+    if (kDebugMode || kLocalAdFreeMode || kForceGoogleTestAds) return testRewardedAdId;
     return _rewardedAdUnitId;
   }
 
   /// Initialize Mobile Ads SDK and Firebase Remote Config
   Future<void> init() async {
     if (_isInitialized) return;
+    if (kLocalAdFreeMode) {
+      _adsEnabled = false;
+      _isInitialized = true;
+      debugPrint('[AdService] Local Ad-Free Mode enabled: Skipping AdMob initialization.');
+      return;
+    }
     try {
       await MobileAds.instance.initialize();
       await MobileAds.instance.updateRequestConfiguration(
@@ -114,7 +128,7 @@ class AdService {
         'fpm_app_open_ads_enabled': true,
         'fpm_interstitial_ads_enabled': true,
         'fpm_rewarded_ads_enabled': true,
-        'fpm_interstitial_action_counter': 10,
+        'fpm_interstitial_action_counter': 8,
         'fpm_app_open_timeout_seconds': 7,
         'fpm_app_open_ad_id': defaultAppOpenAdId,
         'fpm_interstitial_ad_id': defaultInterstitialAdId,
@@ -131,7 +145,7 @@ class AdService {
       _rewardedAdsEnabled = remoteConfig.getBool('fpm_rewarded_ads_enabled');
       
       _interstitialActionCounterThreshold = remoteConfig.getInt('fpm_interstitial_action_counter');
-      if (_interstitialActionCounterThreshold <= 0) _interstitialActionCounterThreshold = 10;
+      if (_interstitialActionCounterThreshold <= 0) _interstitialActionCounterThreshold = 8;
 
       _appOpenTimeoutSeconds = remoteConfig.getInt('fpm_app_open_timeout_seconds');
       if (_appOpenTimeoutSeconds < 4 || _appOpenTimeoutSeconds > 15) _appOpenTimeoutSeconds = 8;
@@ -145,7 +159,14 @@ class AdService {
       final rRewarded = remoteConfig.getString('fpm_rewarded_ad_id');
       if (rRewarded.isNotEmpty) _rewardedAdUnitId = rRewarded;
 
-      debugPrint('[AdService] Safety Check: kDebugMode= (Forcing Google Test IDs: )');
+      if (kForceGoogleTestAds) {
+        _adsEnabled = true;
+        _appOpenAdsEnabled = true;
+        _interstitialAdsEnabled = true;
+        _rewardedAdsEnabled = true;
+      }
+
+      debugPrint('[AdService] Safety Check: kDebugMode=$kDebugMode, kForceGoogleTestAds=$kForceGoogleTestAds');
 
       debugPrint('[AdService] Remote Config loaded: ads_enabled=$_adsEnabled, app_open=$_appOpenAdsEnabled, interstitial=$_interstitialAdsEnabled, rewarded=$_rewardedAdsEnabled, actions=$_interstitialActionCounterThreshold');
     } catch (e) {
@@ -277,10 +298,16 @@ class AdService {
     );
   }
 
-  /// Register an action in the editor (e.g. adding shape, flower, text, moving, changing style).
-  /// Preloads at action #8, displays at action #10.
-  void registerAction(BuildContext context) {
+  /// Register an action in the editor (e.g. adding shape, flower, text, photo, changing background).
+  /// Preloads at action #8, displays at action #10 with a minimum 60s cooldown.
+  void registerAction(BuildContext context, {VoidCallback? onAdDismissed}) {
     if (!isInterstitialAdsEnabled) return;
+
+    if (_lastInterstitialShownAt != null &&
+        DateTime.now().difference(_lastInterstitialShownAt!) < _minInterstitialInterval) {
+      debugPrint('[AdService] Cooldown active (${DateTime.now().difference(_lastInterstitialShownAt!).inSeconds}s < ${_minInterstitialInterval.inSeconds}s), skipping action counter');
+      return;
+    }
 
     _currentActionCount++;
     debugPrint('[AdService] Action registered: $_currentActionCount/$_interstitialActionCounterThreshold');
@@ -291,37 +318,45 @@ class AdService {
     }
 
     if (_currentActionCount >= _interstitialActionCounterThreshold) {
-      _showInterstitial(context);
+      _showInterstitial(context, onAdDismissed: onAdDismissed);
     }
   }
 
   /// Show the interstitial ad if available
-  void _showInterstitial(BuildContext context) {
+  void _showInterstitial(BuildContext context, {VoidCallback? onAdDismissed}) {
     if (_interstitialAd == null) {
       // If not ready yet, request preload so subsequent action can show it
       preloadInterstitialAd();
       return;
     }
 
-    _interstitialAd!.fullScreenContentCallback = FullScreenContentCallback(
+    final adToShow = _interstitialAd!;
+    _interstitialAd = null;
+    _currentActionCount = 0;
+    _lastInterstitialShownAt = DateTime.now();
+
+    adToShow.fullScreenContentCallback = FullScreenContentCallback(
       onAdShowedFullScreenContent: (ad) {
         _currentActionCount = 0;
       },
       onAdDismissedFullScreenContent: (ad) {
         ad.dispose();
-        _interstitialAd = null;
         _currentActionCount = 0;
+        onAdDismissed?.call();
         // Do NOT immediately preload here (prevents ghost requests when user exits)
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
         debugPrint('[AdService] InterstitialAd failed to show: $error');
         ad.dispose();
-        _interstitialAd = null;
         _currentActionCount = 0;
+        onAdDismissed?.call();
       },
     );
 
-    _interstitialAd!.show();
+    // Show after the current Flutter frame completes so active setState/layout finishes cleanly first
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      adToShow.show();
+    });
   }
 
   // ===========================================================================
@@ -354,12 +389,13 @@ class AdService {
   }
 
   /// Shows the Rewarded Ad when the user requests to export.
-  /// If the ad is loading, waits briefly so the user actually sees it.
-  /// If ad is not ready or network fails, gracefully invokes onUserEarnedReward as a fail-safe.
+  /// If the ad is loading, waits up to [maxWaitMs] so video ads have enough time to buffer over mobile networks.
+  /// If ad fails to load or network fails, gracefully invokes onUserEarnedReward as a fail-safe.
   Future<void> showRewardedAd(
     BuildContext context, {
     required VoidCallback onUserEarnedReward,
     VoidCallback? onDismissed,
+    int maxWaitMs = 10000,
   }) async {
     if (!isRewardedAdsEnabled) {
       // Ads disabled: grant immediately
@@ -368,32 +404,37 @@ class AdService {
       return;
     }
 
-    // If ad is currently loading, wait up to 3 seconds for it to finish
+    if (_rewardedAd == null && !_isRewardedLoading) {
+      preloadRewardedAd();
+    }
+
+    // Wait while the ad is actively downloading (exits immediately on load or on load failure)
     if (_rewardedAd == null && _isRewardedLoading) {
       int waitedMs = 0;
-      while (_isRewardedLoading && waitedMs < 3000) {
-        await Future.delayed(const Duration(milliseconds: 150));
-        waitedMs += 150;
+      while (_isRewardedLoading && _rewardedAd == null && waitedMs < maxWaitMs) {
+        await Future.delayed(const Duration(milliseconds: 100));
+        waitedMs += 100;
       }
     }
 
     if (_rewardedAd == null) {
-      // Fail-safe: If ad isn't loaded, grant reward anyway so user is never blocked
-      debugPrint('[AdService] RewardedAd not ready, granting fail-safe download reward');
+      // Fail-safe: If ad failed to load or timed out after maxWaitMs, grant reward so user is never blocked
+      debugPrint('[AdService] RewardedAd not ready after wait, granting fail-safe download reward');
       onUserEarnedReward();
       onDismissed?.call();
       return;
     }
 
+    final adToShow = _rewardedAd!;
+    _rewardedAd = null;
     bool userEarnedReward = false;
 
-    _rewardedAd!.fullScreenContentCallback = FullScreenContentCallback(
+    adToShow.fullScreenContentCallback = FullScreenContentCallback(
       onAdShowedFullScreenContent: (ad) {
         debugPrint('[AdService] RewardedAd showed full screen');
       },
       onAdDismissedFullScreenContent: (ad) {
         ad.dispose();
-        _rewardedAd = null;
         // Do NOT reload here (stops ghost ads when user finishes exporting)
         if (userEarnedReward) {
           onUserEarnedReward();
@@ -403,14 +444,13 @@ class AdService {
       onAdFailedToShowFullScreenContent: (ad, error) {
         debugPrint('[AdService] RewardedAd failed to show: $error');
         ad.dispose();
-        _rewardedAd = null;
         // Fail-safe: grant reward anyway
         onUserEarnedReward();
         onDismissed?.call();
       },
     );
 
-    _rewardedAd!.show(
+    adToShow.show(
       onUserEarnedReward: (ad, reward) {
         debugPrint('[AdService] User earned reward: ${reward.amount} ${reward.type}');
         userEarnedReward = true;

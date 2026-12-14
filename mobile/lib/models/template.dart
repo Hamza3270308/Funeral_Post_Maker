@@ -1,3 +1,38 @@
+import 'dart:convert';
+
+Map<String, dynamic>? _decodeLayerMeta(dynamic rawName) {
+  if (rawName is String && rawName.startsWith('__fpm_meta__:')) {
+    try {
+      final decoded = json.decode(rawName.substring('__fpm_meta__:'.length));
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {}
+  }
+  return null;
+}
+
+String? _encodeLayerMeta({
+  String? plainName,
+  String? groupId,
+  bool hidden = false,
+  bool locked = false,
+  String? extraShape,
+}) {
+  final hasMeta = (groupId != null && groupId.isNotEmpty) ||
+      hidden ||
+      locked ||
+      (extraShape != null && extraShape.isNotEmpty);
+  if (!hasMeta) {
+    return plainName;
+  }
+  return '__fpm_meta__:${json.encode({
+    if (plainName != null && plainName.isNotEmpty && !plainName.startsWith('__fpm_meta__:')) 'n': plainName,
+    if (groupId != null && groupId.isNotEmpty) 'g': groupId,
+    if (hidden) 'h': true,
+    if (locked) 'l': true,
+    if (extraShape != null && extraShape.isNotEmpty) 's': extraShape,
+  })}';
+}
+
 class Template {
   String id;
   String title;
@@ -9,6 +44,12 @@ class Template {
   final List<TextLayer> textLayers;
   final List<ImageLayer> imageLayers;
   final List<ShapeLayer> shapeLayers;
+  int viewsCount;
+  int downloadsCount;
+  int favoritesCount;
+  int recentActivityCount;
+  DateTime? createdAt;
+  DateTime? lastEngagedAt;
 
   Template({
     required this.id,
@@ -21,7 +62,28 @@ class Template {
     required this.textLayers,
     required this.imageLayers,
     required this.shapeLayers,
+    this.viewsCount = 0,
+    this.downloadsCount = 0,
+    this.favoritesCount = 0,
+    this.recentActivityCount = 0,
+    this.createdAt,
+    this.lastEngagedAt,
   });
+
+  int get popularityScore => downloadsCount * 3 + favoritesCount * 2 + viewsCount;
+
+  double get trendingScore {
+    final refDate = lastEngagedAt ?? createdAt;
+    final ageHours = refDate != null
+        ? DateTime.now().difference(refDate).inHours.clamp(0, 24 * 365)
+        : 24 * 30;
+    final baseScore = (recentActivityCount > 0 ? recentActivityCount : popularityScore).toDouble();
+    final recencyBoost = 1.0 / (1.0 + ageHours / 48.0);
+    return baseScore * (1.0 + recencyBoost * 2.0) + recencyBoost;
+  }
+
+  static int _safeInt(dynamic v) =>
+      v is int ? v : (v is num ? v.toInt() : int.tryParse('${v ?? 0}') ?? 0);
 
   factory Template.fromJson(Map<String, dynamic> json) {
     return Template(
@@ -35,6 +97,12 @@ class Template {
       textLayers: (json['textLayers'] as List<dynamic>?)?.map((l) => TextLayer.fromJson(l)).toList() ?? [],
       imageLayers: (json['imageLayers'] as List<dynamic>?)?.map((l) => ImageLayer.fromJson(l)).toList() ?? [],
       shapeLayers: (json['shapeLayers'] as List<dynamic>?)?.map((l) => ShapeLayer.fromJson(l)).toList() ?? [],
+      viewsCount: _safeInt(json['viewsCount']),
+      downloadsCount: _safeInt(json['downloadsCount']),
+      favoritesCount: _safeInt(json['favoritesCount']),
+      recentActivityCount: _safeInt(json['recentActivityCount']),
+      createdAt: json['createdAt'] != null ? DateTime.tryParse('${json['createdAt']}') : null,
+      lastEngagedAt: json['lastEngagedAt'] != null ? DateTime.tryParse('${json['lastEngagedAt']}') : null,
     );
   }
 
@@ -50,6 +118,12 @@ class Template {
       'textLayers': textLayers.map((l) => l.toJson()).toList(),
       'imageLayers': imageLayers.map((l) => l.toJson()).toList(),
       'shapeLayers': shapeLayers.map((l) => l.toJson()).toList(),
+      'viewsCount': viewsCount,
+      'downloadsCount': downloadsCount,
+      'favoritesCount': favoritesCount,
+      'recentActivityCount': recentActivityCount,
+      if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
+      if (lastEngagedAt != null) 'lastEngagedAt': lastEngagedAt!.toIso8601String(),
     };
   }
 
@@ -72,6 +146,12 @@ class Template {
       textLayers: textLayers ?? this.textLayers,
       imageLayers: imageLayers ?? this.imageLayers,
       shapeLayers: shapeLayers ?? this.shapeLayers,
+      viewsCount: viewsCount,
+      downloadsCount: downloadsCount,
+      favoritesCount: favoritesCount,
+      recentActivityCount: recentActivityCount,
+      createdAt: createdAt,
+      lastEngagedAt: lastEngagedAt,
     );
   }
 }
@@ -79,13 +159,15 @@ class Template {
 class Background {
   String type; // 'color' | 'image'
   String value;
+  double opacity;
 
-  Background({required this.type, required this.value});
+  Background({required this.type, required this.value, this.opacity = 1.0});
 
   factory Background.fromJson(Map<String, dynamic> json) {
     return Background(
       type: json['type'] ?? 'color',
       value: json['value'] ?? '#FFFFFF',
+      opacity: (json['opacity'] ?? 1.0).toDouble().clamp(0.0, 1.0),
     );
   }
 
@@ -93,6 +175,7 @@ class Background {
     return {
       'type': type,
       'value': value,
+      'opacity': opacity,
     };
   }
 }
@@ -183,6 +266,7 @@ class TextLayer {
   });
 
   factory TextLayer.fromJson(Map<String, dynamic> json) {
+    final meta = _decodeLayerMeta(json['name']);
     return TextLayer(
       id: json['id'] ?? '',
       content: json['content'] ?? '',
@@ -221,15 +305,21 @@ class TextLayer {
       zIndex: json['zIndex'] ?? 0,
       flipHorizontal: json['flipHorizontal'] ?? false,
       flipVertical: json['flipVertical'] ?? false,
-      hidden: json['hidden'] ?? false,
-      locked: json['locked'] ?? false,
-      groupId: json['groupId'],
+      hidden: (json['hidden'] as bool?) ?? (meta?['h'] == true),
+      locked: (json['locked'] as bool?) ?? (meta?['l'] == true),
+      groupId: (json['groupId'] as String?) ?? (meta?['g'] as String?),
     );
   }
 
   Map<String, dynamic> toJson() {
+    final encodedName = _encodeLayerMeta(
+      groupId: groupId,
+      hidden: hidden,
+      locked: locked,
+    );
     return {
       'id': id,
+      if (encodedName != null) 'name': encodedName,
       'content': content,
       'fontFamily': fontFamily,
       'fontSize': fontSize,
@@ -339,6 +429,7 @@ class ImageLayer {
   String type; // 'frame' | 'sticker'
   String url;
   String maskShape; // 'none' | 'circle' | 'rounded_rect'
+  String frameStyle; // 'simple' | 'circle' | 'oval' | 'square' | 'arch' | 'diamond' | 'custom:...'
   double x;
   double y;
   double width;
@@ -360,6 +451,7 @@ class ImageLayer {
     required this.type,
     required this.url,
     required this.maskShape,
+    this.frameStyle = 'simple',
     required this.x,
     required this.y,
     required this.width,
@@ -378,11 +470,13 @@ class ImageLayer {
   });
 
   factory ImageLayer.fromJson(Map<String, dynamic> json) {
+    final meta = _decodeLayerMeta(json['name']);
     return ImageLayer(
       id: json['id'] ?? '',
       type: json['type'] ?? 'frame',
       url: json['url'] ?? '',
       maskShape: json['maskShape'] ?? 'none',
+      frameStyle: json['frameStyle'] ?? 'simple',
       x: (json['x'] ?? 0).toDouble(),
       y: (json['y'] ?? 0).toDouble(),
       width: (json['width'] ?? 100).toDouble(),
@@ -393,20 +487,27 @@ class ImageLayer {
       borderColor: json['borderColor'] ?? '#000000',
       mixBlendMode: json['mixBlendMode'] ?? 'normal',
       zIndex: json['zIndex'] ?? 0,
-      flipHorizontal: json['flipHorizontal'] ?? false,
-      flipVertical: json['flipVertical'] ?? false,
-      hidden: json['hidden'] ?? false,
-      locked: json['locked'] ?? false,
-      groupId: json['groupId'],
+      flipHorizontal: json['flipHorizontal'] ?? json['flipX'] ?? false,
+      flipVertical: json['flipVertical'] ?? json['flipY'] ?? false,
+      hidden: (json['hidden'] as bool?) ?? (meta?['h'] == true),
+      locked: (json['locked'] as bool?) ?? (meta?['l'] == true),
+      groupId: (json['groupId'] as String?) ?? (meta?['g'] as String?),
     );
   }
 
   Map<String, dynamic> toJson() {
+    final encodedName = _encodeLayerMeta(
+      groupId: groupId,
+      hidden: hidden,
+      locked: locked,
+    );
     return {
       'id': id,
+      if (encodedName != null) 'name': encodedName,
       'type': type,
       'url': url,
       'maskShape': maskShape,
+      'frameStyle': frameStyle,
       'x': x,
       'y': y,
       'width': width,
@@ -419,6 +520,8 @@ class ImageLayer {
       'zIndex': zIndex,
       'flipHorizontal': flipHorizontal,
       'flipVertical': flipVertical,
+      'flipX': flipHorizontal,
+      'flipY': flipVertical,
       'hidden': hidden,
       'locked': locked,
       if (groupId != null) 'groupId': groupId,
@@ -427,6 +530,8 @@ class ImageLayer {
 
   ImageLayer copyWith({
     String? url,
+    String? maskShape,
+    String? frameStyle,
     double? borderWidth,
     String? borderColor,
     String? mixBlendMode,
@@ -447,7 +552,8 @@ class ImageLayer {
       id: id,
       type: type,
       url: url ?? this.url,
-      maskShape: maskShape,
+      maskShape: maskShape ?? this.maskShape,
+      frameStyle: frameStyle ?? this.frameStyle,
       x: x ?? this.x,
       y: y ?? this.y,
       width: width ?? this.width,
@@ -468,8 +574,8 @@ class ImageLayer {
 }
 
 class ShapeLayer {
-  final String id;
-  final String shape; // 'circle' | 'square' | 'rounded-rectangle' | 'oval' | 'arch'
+  String id;
+  String shape; // 'circle' | 'square' | 'rounded-rectangle' | 'oval' | 'arch' | 'line' | 'triangle' | 'diamond' | 'heart' | 'hexagon'
   String color;
   double x;
   double y;
@@ -478,12 +584,22 @@ class ShapeLayer {
   double opacity;
   double rotation;
   double? borderRadius;
-  final double borderWidth;
-  final String borderColor;
+  double borderWidth;
+  String borderColor;
   int zIndex;
   bool hidden;
   bool locked;
   String? groupId;
+
+  static const Set<String> _serverSupportedShapes = {
+    'circle',
+    'square',
+    'rounded-rectangle',
+    'oval',
+    'arch',
+    'line',
+    'triangle',
+  };
 
   ShapeLayer({
     required this.id,
@@ -505,9 +621,11 @@ class ShapeLayer {
   });
 
   factory ShapeLayer.fromJson(Map<String, dynamic> json) {
+    final meta = _decodeLayerMeta(json['name']);
+    final resolvedShape = (meta?['s'] as String?) ?? (json['shape'] as String?) ?? 'square';
     return ShapeLayer(
       id: json['id'] ?? '',
-      shape: json['shape'] ?? 'square',
+      shape: resolvedShape,
       color: json['color'] ?? '#C5A880',
       x: (json['x'] ?? 0).toDouble(),
       y: (json['y'] ?? 0).toDouble(),
@@ -519,16 +637,25 @@ class ShapeLayer {
       borderWidth: (json['borderWidth'] ?? 0).toDouble(),
       borderColor: json['borderColor'] ?? '#000000',
       zIndex: json['zIndex'] ?? 0,
-      hidden: json['hidden'] ?? false,
-      locked: json['locked'] ?? false,
-      groupId: json['groupId'],
+      hidden: (json['hidden'] as bool?) ?? (meta?['h'] == true),
+      locked: (json['locked'] as bool?) ?? (meta?['l'] == true),
+      groupId: (json['groupId'] as String?) ?? (meta?['g'] as String?),
     );
   }
 
   Map<String, dynamic> toJson() {
+    final isServerShape = _serverSupportedShapes.contains(shape);
+    final wireShape = isServerShape ? shape : 'square';
+    final encodedName = _encodeLayerMeta(
+      groupId: groupId,
+      hidden: hidden,
+      locked: locked,
+      extraShape: isServerShape ? null : shape,
+    );
     return {
       'id': id,
-      'shape': shape,
+      if (encodedName != null) 'name': encodedName,
+      'shape': wireShape,
       'color': color,
       'x': x,
       'y': y,
@@ -547,6 +674,7 @@ class ShapeLayer {
   }
 
   ShapeLayer copyWith({
+    String? shape,
     String? color,
     double? x,
     double? y,
@@ -555,6 +683,8 @@ class ShapeLayer {
     double? opacity,
     double? rotation,
     double? borderRadius,
+    double? borderWidth,
+    String? borderColor,
     int? zIndex,
     bool? hidden,
     bool? locked,
@@ -562,7 +692,7 @@ class ShapeLayer {
   }) {
     return ShapeLayer(
       id: this.id,
-      shape: this.shape,
+      shape: shape ?? this.shape,
       color: color ?? this.color,
       x: x ?? this.x,
       y: y ?? this.y,
@@ -571,8 +701,8 @@ class ShapeLayer {
       opacity: opacity ?? this.opacity,
       rotation: rotation ?? this.rotation,
       borderRadius: borderRadius ?? this.borderRadius,
-      borderWidth: this.borderWidth,
-      borderColor: this.borderColor,
+      borderWidth: borderWidth ?? this.borderWidth,
+      borderColor: borderColor ?? this.borderColor,
       zIndex: zIndex ?? this.zIndex,
       hidden: hidden ?? this.hidden,
       locked: locked ?? this.locked,
