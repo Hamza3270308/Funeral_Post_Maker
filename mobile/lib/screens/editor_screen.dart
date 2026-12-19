@@ -1700,6 +1700,26 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
         .firstWhere((_) => true, orElse: () => null);
     _restoreFrameShapeFromLayer(frameLayer);
 
+    // Reopening a locally saved design: restore on-device photo/background/
+    // custom-frame paths stored in the layers (never server URLs).
+    bool isLocalFilePath(String value) =>
+        value.startsWith('/') &&
+        !value.startsWith('/uploads/') &&
+        !value.startsWith('/flowers/');
+    if (isSavedUserDesign) {
+      final frameUrl = frameLayer?.url ?? '';
+      if (isLocalFilePath(frameUrl)) _localPhotoPath = frameUrl;
+      if (_template.background.type == 'image' &&
+          isLocalFilePath(_template.background.value)) {
+        _localBackgroundPath = _template.background.value;
+      }
+      final style = frameLayer?.frameStyle ?? '';
+      if (style.startsWith('custom:')) {
+        final customPath = style.substring('custom:'.length);
+        if (isLocalFilePath(customPath)) _customFrameImagePath = customPath;
+      }
+    }
+
     // Restore floral stickers from imageLayers back to _overlayItems
     _restoreStickersFromTemplate();
     if (!isSavedUserDesign) {
@@ -2055,14 +2075,33 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
       imageQuality: 75,
     );
     if (image != null) {
+      final persistedPath = await _persistLocalImage(image.path, 'photo');
+      if (!mounted) return;
       setState(() {
-        _localPhotoPath = image.path;
+        _localPhotoPath = persistedPath;
         final frame = _ensurePhotoFrameLayer();
         _selectedType = SelectedElementType.photo;
         _selectedOverlayId = frame.id;
       });
       _saveState();
       _registerElementAction();
+    }
+  }
+
+  /// Copies a picked image into permanent app storage so a locally saved
+  /// design still finds its photo/background after the OS clears the
+  /// image-picker cache. Falls back to the original path on any failure.
+  Future<String> _persistLocalImage(String sourcePath, String prefix) async {
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final dir = Directory('${docs.path}/user_images');
+      if (!await dir.exists()) await dir.create(recursive: true);
+      final ext = sourcePath.contains('.') ? sourcePath.split('.').last : 'jpg';
+      final dest = '${dir.path}/${prefix}_${DateTime.now().millisecondsSinceEpoch}.$ext';
+      await File(sourcePath).copy(dest);
+      return dest;
+    } catch (_) {
+      return sourcePath;
     }
   }
 
@@ -2076,8 +2115,10 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
       imageQuality: 75,
     );
     if (image != null) {
+      final persistedPath = await _persistLocalImage(image.path, 'background');
+      if (!mounted) return;
       setState(() {
-        _localBackgroundPath = image.path;
+        _localBackgroundPath = persistedPath;
       });
       _saveState();
       _registerElementAction();
@@ -2091,7 +2132,8 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
       source: ImageSource.gallery,
     );
     if (image != null) {
-      final processedMaskPath = await prepareCustomShapeMaskFile(image.path);
+      final rawMaskPath = await prepareCustomShapeMaskFile(image.path);
+      final processedMaskPath = await _persistLocalImage(rawMaskPath, 'frame');
       if (!mounted) return;
       setState(() {
         _customFrameImagePath = processedMaskPath;
@@ -2107,9 +2149,10 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
     }
   }
 
-  /// Syncs frame shape, sticker overlays, and resolves any local background/photo/custom-frame files
-  /// into both [_template] and [targetTemplate]. When [localOnly] is true, keeps local file paths on-device.
-  Future<bool> _syncTemplateLayersAndUploadAssets(Template targetTemplate, {bool localOnly = false}) async {
+  /// Syncs frame shape, sticker overlays, and local background/photo/custom-frame
+  /// file paths into both [_template] and [targetTemplate]. User designs are
+  /// local-only: picked photos stay on the device and are never uploaded.
+  Future<bool> _syncTemplateLayersLocalOnly(Template targetTemplate) async {
     // 1. Sync frame shape on existing frame layer (if any)
     for (final frame in targetTemplate.imageLayers.where((l) => l.type == 'frame')) {
       frame.maskShape = _frameShapeIndex == 0 ? 'circle' : 'rounded_rect';
@@ -2126,31 +2169,16 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
 
     // 2. Sync custom background if picked from local gallery
     if (_localBackgroundPath != null && _localBackgroundPath!.isNotEmpty) {
-      String? bgUrl = _localBackgroundPath;
-      if (!localOnly) {
-        bgUrl = await ApiService.uploadImageFile(_localBackgroundPath!);
-        if (bgUrl == null || bgUrl.isEmpty) {
-          return false;
-        }
-        _localBackgroundPath = null;
-      }
+      final bgPath = _localBackgroundPath!;
       targetTemplate.background.type = 'image';
-      targetTemplate.background.value = bgUrl!;
+      targetTemplate.background.value = bgPath;
       _template.background.type = 'image';
-      _template.background.value = bgUrl;
+      _template.background.value = bgPath;
     }
 
     // 3. Sync custom portrait photo if picked from local gallery
     if (_localPhotoPath != null && _localPhotoPath!.isNotEmpty) {
-      String? photoUrl = _localPhotoPath;
-      if (!localOnly) {
-        photoUrl = await ApiService.uploadImageFile(_localPhotoPath!);
-        if (photoUrl == null || photoUrl.isEmpty) {
-          return false;
-        }
-        _localPhotoPath = null;
-      }
-      final resolvedPhotoUrl = photoUrl!;
+      final resolvedPhotoUrl = _localPhotoPath!;
       void applyPhotoUrl(Template t) {
         final frameIndex = t.imageLayers.indexWhere((l) => l.type == 'frame');
         if (frameIndex != -1) {
@@ -2186,13 +2214,7 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
 
     // 4. Sync custom frame border image if picked from local gallery
     if (_frameShapeIndex == 5 && _customFrameImagePath != null && _customFrameImagePath!.isNotEmpty) {
-      String? frameUrl = _customFrameImagePath;
-      if (!localOnly) {
-        frameUrl = await ApiService.uploadImageFile(_customFrameImagePath!);
-        if (frameUrl != null && frameUrl.isNotEmpty) {
-          _customFrameImagePath = null;
-        }
-      }
+      final frameUrl = _customFrameImagePath;
       if (frameUrl != null && frameUrl.isNotEmpty) {
         for (final frame in targetTemplate.imageLayers.where((l) => l.type == 'frame')) {
           frame.frameStyle = 'custom:$frameUrl';
@@ -2268,7 +2290,7 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
         final file = File(filePath);
         await file.writeAsBytes(buffer);
 
-        await _syncTemplateLayersAndUploadAssets(_template, localOnly: true);
+        await _syncTemplateLayersLocalOnly(_template);
 
         if (mounted) {
           final savedResult = await Navigator.push<Map<String, dynamic>>(
@@ -2434,7 +2456,7 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
     final templateCopy = Template.fromJson(_template.toJson());
     templateCopy.title = newTitle.trim().isNotEmpty ? newTitle.trim() : _designTitle;
 
-    final assetsOk = await _syncTemplateLayersAndUploadAssets(templateCopy, localOnly: true);
+    final assetsOk = await _syncTemplateLayersLocalOnly(templateCopy);
     if (!assetsOk) {
       return false;
     }

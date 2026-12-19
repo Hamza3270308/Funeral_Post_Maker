@@ -5,10 +5,9 @@ const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || process.env.NEXT_PUBLIC_
 const nextConfig: NextConfig = {
   async rewrites() {
     return [
-      {
-        source: '/api/:path*',
-        destination: `${BACKEND_URL}/api/:path*`
-      },
+      // NOTE: /api/* is intentionally NOT rewritten here. It is handled by
+      // src/app/api/[...path]/route.ts, which verifies the admin session
+      // and attaches ADMIN_API_KEY server-side before forwarding.
       {
         source: '/uploads/:path*',
         destination: `${BACKEND_URL}/uploads/:path*`

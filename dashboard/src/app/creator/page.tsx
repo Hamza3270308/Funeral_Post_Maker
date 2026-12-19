@@ -197,6 +197,13 @@ function CreatorStudio() {
   const [currentTemplateId, setCurrentTemplateId] = useState<string | null>(searchParams.get('id'));
   const [autoSaveEnabled, setAutoSaveEnabled] = useState(true);
   const [lastSaved, setLastSaved] = useState<Date | null>(null);
+  // Current saved status/thumbnail, so autosave preserves them instead of
+  // unpublishing a live template or wiping its thumbnail.
+  const currentStatusRef = useRef<'draft' | 'active'>('draft');
+  const currentThumbnailRef = useRef<string>('');
+  // Set while loading an existing template so the autosave effect does not
+  // fire merely from opening it.
+  const justLoadedRef = useRef(false);
   const [canvasWidth, setCanvasWidth] = useState(1080);
   const [canvasHeight, setCanvasHeight] = useState(1920);
 
@@ -584,6 +591,9 @@ function CreatorStudio() {
           return;
         }
         
+        justLoadedRef.current = true;
+        currentStatusRef.current = data.status === 'active' ? 'active' : 'draft';
+        currentThumbnailRef.current = data.thumbnailUrl || '';
         if (data.title) setTemplateName(data.title);
 
         if (data.width) setCanvasWidth(data.width);
@@ -1138,7 +1148,10 @@ function CreatorStudio() {
     }
   };
 
-  const handleSave = async (isAutoSave = false) => {
+  // mode: 'autosave' preserves current status; 'draft' and 'publish' are
+  // the explicit Save Draft / Save & Publish buttons.
+  const handleSave = async (mode: 'autosave' | 'draft' | 'publish' = 'publish') => {
+    const isAutoSave = mode === 'autosave';
     const w = canvasWidth;
     const h = canvasHeight;
     // Collect text layers
@@ -1277,7 +1290,7 @@ function CreatorStudio() {
     const payload = {
       title: templateName,
 
-      status: isAutoSave ? 'draft' : 'active',
+      status: mode === 'publish' ? 'active' : mode === 'draft' ? 'draft' : currentStatusRef.current,
       width: canvasWidth,
       height: canvasHeight,
       background: {
@@ -1287,7 +1300,12 @@ function CreatorStudio() {
       textLayers,
       imageLayers,
       shapeLayers,
-      thumbnailUrl: capturedThumbnailUrl || 'admin'
+      // Autosave keeps the existing thumbnail; explicit saves use the
+      // freshly captured one. 'admin' marks a brand-new admin template so
+      // it shows in the dashboard list.
+      thumbnailUrl: isAutoSave
+        ? (currentThumbnailRef.current || 'admin')
+        : (capturedThumbnailUrl || currentThumbnailRef.current || 'admin')
     };
 
     try {
@@ -1309,6 +1327,8 @@ function CreatorStudio() {
           setCurrentTemplateId(data._id);
           window.history.replaceState(null, '', `?id=${data._id}`);
         }
+        currentStatusRef.current = payload.status;
+        if (payload.thumbnailUrl) currentThumbnailRef.current = payload.thumbnailUrl;
         if (isAutoSave) {
           setLastSaved(new Date());
         } else {
@@ -1326,10 +1346,15 @@ function CreatorStudio() {
   // Auto-save effect
   useEffect(() => {
     if (!autoSaveEnabled) return;
+    // Opening/loading a template is not an edit: skip the first run after load.
+    if (justLoadedRef.current) {
+      justLoadedRef.current = false;
+      return;
+    }
     if (layers.length === 0 && backgroundType === 'color' && solidColor === '#FFFFFF') return;
 
     const timer = setTimeout(() => {
-      handleSave(true);
+      handleSave('autosave');
     }, 5000);
 
     return () => clearTimeout(timer);
@@ -1517,21 +1542,21 @@ function CreatorStudio() {
           <input
             ref={customFrameInputRef}
             type="file"
-            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+            accept="image/png,image/jpeg,image/webp"
             style={{ display: 'none' }}
             onChange={handleCustomFrameUpload}
           />
           <button
             type="button"
             className="studio-btn-secondary"
-            onClick={() => handleSave(true)}
+            onClick={() => handleSave('draft')}
           >
             Save Draft
           </button>
           <button
             type="button"
             className="studio-btn-primary"
-            onClick={() => handleSave(false)}
+            onClick={() => handleSave('publish')}
           >
             Save &amp; Publish
           </button>

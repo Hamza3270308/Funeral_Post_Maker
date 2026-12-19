@@ -77,7 +77,7 @@ const ShapeLayerSchema = new Schema({
   id: { type: String, required: true },
   name: { type: String },
   locked: { type: Boolean, default: false },
-  shape: { type: String, enum: ['circle', 'square', 'rounded-rectangle', 'oval', 'arch', 'line', 'triangle'], default: 'square' },
+  shape: { type: String, enum: ['circle', 'square', 'rounded-rectangle', 'oval', 'arch', 'line', 'triangle', 'diamond', 'heart', 'hexagon'], default: 'square' },
   color: { type: String, default: '#4A6572' },
   x: { type: Number, required: true },
   y: { type: Number, required: true },

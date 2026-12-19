@@ -5,7 +5,10 @@ const Template = require('../models/Template');
 // @access  Public (for mobile app)
 exports.getTemplates = async (req, res) => {
   try {
-    const templates = await Template.find({ status: 'active' }).sort({ createdAt: -1 });
+    const templates = await Template.find({
+      status: 'active',
+      thumbnailUrl: { $not: /^user:/i }
+    }).sort({ createdAt: -1 });
     res.json(templates);
   } catch (error) {
     res.status(500).json({ message: 'Server Error', error: error.message });
@@ -46,6 +49,9 @@ exports.getTemplateById = async (req, res) => {
 // @access  Admin
 exports.createTemplate = async (req, res) => {
   try {
+    if (String(req.body?.thumbnailUrl || '').trim().toLowerCase().startsWith('user:')) {
+      return res.status(400).json({ message: 'User designs are local-only and cannot be saved to the server' });
+    }
     const newTemplate = new Template(req.body);
     const savedTemplate = await newTemplate.save();
     res.status(201).json(savedTemplate);
@@ -59,6 +65,9 @@ exports.createTemplate = async (req, res) => {
 // @access  Admin
 exports.updateTemplate = async (req, res) => {
   try {
+    if (String(req.body?.thumbnailUrl || '').trim().toLowerCase().startsWith('user:')) {
+      return res.status(400).json({ message: 'User designs are local-only and cannot be saved to the server' });
+    }
     const template = await Template.findByIdAndUpdate(
       req.params.id, 
       { $set: req.body, updatedAt: Date.now() }, 
