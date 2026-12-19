@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 const BACKEND_URL =
   process.env.BACKEND_INTERNAL_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
-  'https://q14c5cff8kaukmncrx1w60rf.31.97.48.137.sslip.io';
+  'https://fpmbackend.famousfamilytrees.net';
 
 async function proxy(req: Request, pathSegments: string[]): Promise<NextResponse> {
   const cookieStore = await cookies();

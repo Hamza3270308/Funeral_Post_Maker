@@ -8,7 +8,7 @@ import '../models/template.dart';
 /// and are never sent to this server.
 class ApiService {
   // 10.0.2.2 is for Android emulator, 127.0.0.1 is for iOS simulator.
-  static String baseUrl = 'https://q14c5cff8kaukmncrx1w60rf.31.97.48.137.sslip.io';
+  static String baseUrl = 'https://fpmbackend.famousfamilytrees.net';
   static const String userTagPrefix = 'user:';
 
   static bool isUserSavedTemplate(Template template) {

@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 
-const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || 'https://q14c5cff8kaukmncrx1w60rf.31.97.48.137.sslip.io';
+const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || 'https://fpmbackend.famousfamilytrees.net';
 
 const nextConfig: NextConfig = {
   async rewrites() {
